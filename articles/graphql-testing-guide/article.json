@@ -1,0 +1,10 @@
+{
+  "id": 11,
+  "slug": "graphql-testing-guide",
+  "title": "Тестирование GraphQL",
+  "image": "assets/images/graphql-testing-cover.png",
+  "category": "API & GraphQL",
+  "date": "12 августа 2026",
+  "readTime": "28 мин",
+  "excerpt": "Исчерпывающее руководство по тестированию GraphQL API: от теории (Queries, Mutations, Subscriptions, Introspection) до практических автотестов на Python (gql, httpx, sgqlc, pytest), проверки схем, мокирования и тестов безопасности."
+}

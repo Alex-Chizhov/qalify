@@ -1,0 +1,801 @@
+<div class="article-lead">
+  GraphQL кардинально изменил подход к разработке и интеграции клиентов с бэкендом, предоставив фронтенду и мобильным приложениям возможность запрашивать ровно те данные, которые им нужны, через единственный HTTP-эндпоинт. Однако для QA-инженера и специалиста по автоматизации тестирования GraphQL приносит набор уникальных вызовов: привычный статус <code>HTTP 200 OK</code> даже при фатальных ошибках в бизнес-логике, отсутствие классических REST-глаголов, глубокая вложенность графа, подписки реального времени через WebSockets, а также специфичные уязвимости вроде Depth Limit и Batching Attack. В этом подробном практическом руководстве мы разберем всю физику GraphQL, сравним <strong>5 главных библиотек для Python</strong> (от легких <code>httpx</code> и <code>gql</code> до строгой кодогенерации <code>sgqlc</code>), напишем полноценный фреймворк автотестов на <strong>PyTest</strong>, настроим валидацию схем и мокирование, а также изучим аспекты безопасности и нагрузки.
+</div>
+
+<!-- Table of Contents (TOC) with Anchors -->
+<div class="toc-container">
+  <div class="toc-title">📑 Оглавление статьи</div>
+  <div class="toc-grid">
+    
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 1. Архитектура и фундаментальная теория</span>
+      <ul class="toc-list">
+        <li><a href="#rest-vs-graphql">1. REST vs GraphQL: Принципиальные отличия</a></li>
+        <li><a href="#graphql-anatomy">2. Анатомия GraphQL: Schema, Queries, Mutations, Subscriptions</a></li>
+        <li><a href="#introspection-qa">3. Интроспекция: Главный инструмент отладки для QA</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 2. Ручное тестирование и отладка</span>
+      <ul class="toc-list">
+        <li><a href="#manual-clients">4. GraphiQL, Playground, Altair и Postman</a></li>
+        <li><a href="#curl-testing">5. Запросы через cURL и DevTools</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 3. Python библиотеки для GraphQL</span>
+      <ul class="toc-list">
+        <li><a href="#python-libraries-overview">6. Сравнение 5+ ключевых библиотек Python</a></li>
+        <li><a href="#library-selection-guide">7. Как выбрать идеальный стек под задачи QA</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 4. Практическая автоматизация на PyTest</span>
+      <ul class="toc-list">
+        <li><a href="#pytest-httpx-basic">8. Базовые автотесты: httpx + PyTest</a></li>
+        <li><a href="#pytest-gql-advanced">9. Продвинутые тесты с библиотекой gql (Variables & DSL)</a></li>
+        <li><a href="#testing-subscriptions">10. Тестирование GraphQL Subscriptions (WebSocket & Asyncio)</a></li>
+        <li><a href="#schema-validation-pydantic">11. Валидация ответов через Pydantic & graphql-core</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 5. Мокирование и Негативные тесты</span>
+      <ul class="toc-list">
+        <li><a href="#mock-server-ariadne">12. Mock GraphQL Сервер на Python (Ariadne & Respx)</a></li>
+        <li><a href="#error-handling-tests">13. Обработка массива errors[] и проверка логов</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 6. Безопасность, Нагрузка & Чек-лист</span>
+      <ul class="toc-list">
+        <li><a href="#graphql-security-testing">14. Безопасность: Depth Limit, Query Cost, Batching Attacks</a></li>
+        <li><a href="#graphql-performance-k6">15. Нагрузочное тестирование GraphQL в k6 / Locust</a></li>
+        <li><a href="#test-matrix-checklist">16. Матрица тест-кейсов & QA Чек-лист</a></li>
+      </ul>
+    </div>
+
+  </div>
+</div>
+
+<!-- SECTION 1 -->
+<div class="article-section">
+  <h2 id="rest-vs-graphql">Часть 1. REST vs GraphQL: В чем разница для QA?</h2>
+  <p>В традиционном REST API каждое сущность имеет свой собственный URL-эндпоинт (например, <code>GET /api/v1/users/42</code>, <code>POST /api/v1/orders</code>). При этом структуру ответа полностью определяет сервер. В <strong>GraphQL</strong> существует всего один единственно верный эндпоинт (обычно <code>POST /graphql</code>), а клиент самостоятельно определяет в теле запроса, какие именно поля и сущности ему необходимы.</p>
+
+  <div style="overflow-x: auto; margin: 20px 0;">
+    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
+      <thead>
+        <tr style="background: rgba(255, 255, 255, 0.05); border-bottom: 2px solid var(--border-color);">
+          <th style="padding: 12px; font-weight: 600;">Характеристика</th>
+          <th style="padding: 12px; font-weight: 600;">REST API</th>
+          <th style="padding: 12px; font-weight: 600;">GraphQL API</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Эндпоинты</strong></td>
+          <td style="padding: 12px;">Множество (<code>/users</code>, <code>/products</code>, <code>/orders</code>)</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Единый эндпоинт (например, /graphql)</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>HTTP Методы</strong></td>
+          <td style="padding: 12px;">GET, POST, PUT, PATCH, DELETE</td>
+          <td style="padding: 12px;"><code style="color: #6366f1;">Почти всегда POST (GET опционально для кэша)</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Передача данных</strong></td>
+          <td style="padding: 12px;">Часто <strong>Over-fetching</strong> (лишние поля) или <strong>Under-fetching</strong> (N+1 запросов)</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Точно запрошенные поля в 1 вызов</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Коды HTTP Ответов</strong></td>
+          <td style="padding: 12px;">200, 201, 400, 401, 404, 500 отражают статус</td>
+          <td style="padding: 12px;"><code style="color: #ef4444;">Почти всегда HTTP 200 OK (ошибки в "errors")</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Контракт и Типизация</strong></td>
+          <td style="padding: 12px;">OpenAPI / Swagger (опционально)</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Строгая схема SDL + Introspection (из коробки)</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Подписки (Real-time)</strong></td>
+          <td style="padding: 12px;">Отдельные WebSockets, SSE или Long-polling</td>
+          <td style="padding: 12px;"><code style="color: #6366f1;">Нативная концепция Subscriptions (WS / SSE)</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div style="background: rgba(239, 68, 68, 0.08); border-left: 4px solid #ef4444; padding: 16px; margin: 20px 0; border-radius: 4px;">
+    <strong style="color: #ef4444;">⚠️ Главный «подвох» для QA при тестировании GraphQL:</strong>
+    <p style="margin: 8px 0 0 0;">В REST мы привыкли проверять <code>assert response.status_code == 200</code>. В GraphQL сервер вернет <code>HTTP 200 OK</code> даже при синтаксической ошибке в запросе, невалидном токене или упавшей базе данных! Ошибки помещаются в специальный массив <code>errors[]</code> внутри JSON-ответа. Проверять только HTTP-код категорически недостаточно.</p>
+  </div>
+</div>
+
+<!-- SECTION 2 -->
+<div class="article-section">
+  <h2 id="graphql-anatomy">Часть 2. Анатомия GraphQL: Schema, Queries, Mutations и Subscriptions</h2>
+  <p>Все возможности GraphQL описаны в специальном файле схемы на языке <strong>SDL (Schema Definition Language)</strong>. Сервер строго проверяет любой входящий запрос на соответствие этой схеме до его выполнения.</p>
+
+  <h3>1. Пример SDL-схемы (schema.graphql)</h3>
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">schema.graphql</span>
+    </div>
+    <pre><code class="language-graphql">type User {
+  id: ID!
+  email: String!
+  name: String
+  role: Role!
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+input CreateUserInput {
+  email: String!
+  name: String!
+}
+
+type Query {
+  getUser(id: ID!): User
+  listUsers(limit: Int = 10): [User!]!
+}
+
+type Mutation {
+  createUser(input: CreateUserInput!): User!
+}
+
+type Subscription {
+  userCreated: User!
+}</code></pre>
+  </div>
+
+  <h3>2. Разница между ключевыми операциями</h3>
+  <ul>
+    <li><strong>Query (Запрос)</strong> — аналог <code>GET</code>. Служит исключительно для чтения данных без побочных эффектов на бэкенде.</li>
+    <li><strong>Mutation (Мутация)</strong> — аналог <code>POST/PUT/DELETE</code>. Создает, обновляет или удаляет данные. Сервер выполняет операции последовательно.</li>
+    <li><strong>Subscription (Подписка)</strong> — долгоживущее соединение (обычно поверх WebSockets или Server-Sent Events). Клиент подписывается на событие и получает нотификацию каждый раз, когда оно происходит на сервере.</li>
+  </ul>
+</div>
+
+<!-- SECTION 3 -->
+<div class="article-section">
+  <h2 id="introspection-qa">Часть 3. Интроспекция (Introspection): Главный инструмент отладки</h2>
+  <p><strong>Introspection</strong> — это возможность GraphQL-сервера отвечать на запросы о собственной схеме. С помощью интроспекции клиент (или QA-инженер) может запросить полный список всех доступных типов, полей, запросов, мутаций и аргументов без необходимости искать Swagger или внешнюю документацию!</p>
+
+  <h3>Запрос полной схемы через Introspection Query:</h3>
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">introspection_query.graphql</span>
+    </div>
+    <pre><code class="language-graphql">query IntrospectionQuery {
+  __schema {
+    queryType { name }
+    mutationType { name }
+    subscriptionType { name }
+    types {
+      name
+      kind
+      description
+      fields {
+        name
+        type { name kind }
+      }
+    }
+  }
+}</code></pre>
+  </div>
+
+  <div style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid #10b981; padding: 16px; margin: 20px 0; border-radius: 4px;">
+    <strong style="color: #10b981;">💡 Совет по безопасности для QA:</strong>
+    <p style="margin: 8px 0 0 0;">Интроспекция должна быть <strong>включена на DEV/STAGE</strong> окружениях (для удобства разработки и автотестов) и <strong>ОБЯЗАТЕЛЬНО выключена на PROD</strong>. Оставленная на продакшене интроспекция раскрывает злоумышленникам всю внутреннюю структуру БД и API бизнеса. Проверка отключения Introspection на PROD — обязательный тест-кейс в вашей матрице безопасности!</p>
+  </div>
+</div>
+
+<!-- SECTION 4 -->
+<div class="article-section">
+  <h2 id="manual-clients">Часть 4. Инструменты для ручного тестирования и отладки</h2>
+  <p>Перед тем как писать автотесты, QA-инженеру необходимо изучить поведение API вручную. Для GraphQL существуют специальные интерактивные клиенты:</p>
+
+  <ul>
+    <li><strong>GraphiQL / GraphQL Playground</strong> — встраиваемые веб-IDE, которые при включенной интроспекции автоматом предлагают автодополнение полей (Autocomplete), подсветку ошибок и встроенную документацию по схеме.</li>
+    <li><strong>Altair GraphQL Client</strong> — мощный кроссплатформенный GUI-клиент (десктоп и расширение для Chrome). Поддерживает замену переменных, заголовки авторизации, работу с несколькими окружениями и подписки WebSockets.</li>
+    <li><strong>Postman / Insomnia</strong> — нативно поддерживают тип запроса <code>GraphQL</code>, где можно отдельно прописать <code>Query</code> и <code>GraphQL Variables</code> в формате JSON.</li>
+  </ul>
+
+  <h3 id="curl-testing">Запрос через cURL из консоли</h3>
+  <p>Так как GraphQL передается обычным HTTP POST-запросом, его легко отправить через консоль:</p>
+
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">Terminal</span>
+    </div>
+    <pre><code class="language-bash">curl -X POST https://api.example.com/graphql \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer secret_token_123" \
+  -d '{
+    "query": "query GetUser($id: ID!) { getUser(id: $id) { id email name } }",
+    "variables": { "id": "42" }
+  }'</code></pre>
+  </div>
+</div>
+
+<!-- SECTION 5 -->
+<div class="article-section">
+  <h2 id="python-libraries-overview">Часть 5. Обзор и сравнение библиотек Python для тестирования GraphQL</h2>
+  <p>Экосистема Python предлагает несколько отличных библиотек для работы с GraphQL. Выбор инструмента зависит от требуемого уровня абстракции, скорости работы и сложности проекта.</p>
+
+  <div style="overflow-x: auto; margin: 20px 0;">
+    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
+      <thead>
+        <tr style="background: rgba(255, 255, 255, 0.05); border-bottom: 2px solid var(--border-color);">
+          <th style="padding: 12px; font-weight: 600;">Библиотека</th>
+          <th style="padding: 12px; font-weight: 600;">Тип / Назначение</th>
+          <th style="padding: 12px; font-weight: 600;">Плюсы</th>
+          <th style="padding: 12px; font-weight: 600;">Минусы</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong><code>gql</code></strong> <br><em>(Official Recommended)</em></td>
+          <td style="padding: 12px;">Полноценный GraphQL SDK Client</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Валидация запросов по схеме, поддержка DSL, HTTP/WebSocket/AIOHTTP трансы</code></td>
+          <td style="padding: 12px;">Требуется установка доп. транспортов</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong><code>httpx</code> / <code>requests</code></strong></td>
+          <td style="padding: 12px;">Стандартные HTTP-клиенты</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Максимально простые, не требуют специфичных GraphQL засимостей</code></td>
+          <td style="padding: 12px;">Нет строгой валидации GraphQL-запросов на клиенте</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong><code>sgqlc</code></strong> <br><em>(Simple GraphQL Client)</em></td>
+          <td style="padding: 12px;">Кодогенератор типов из SDL</td>
+          <td style="padding: 12px;"><code style="color: #6366f1;">Строгая автозамена полей в IDE (Type Hints), автогенерация кодовых классов</code></td>
+          <td style="padding: 12px;">Нужен шаг компиляции схемы <code>.graphql</code> в <code>.py</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong><code>graphql-core</code></strong></td>
+          <td style="padding: 12px;">Парсер AST & Валидатор схем</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Официальный порт graphql-js. Позволяет проверять SDL breaking changes</code></td>
+          <td style="padding: 12px;">Низкоуровневый API</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong><code>pydantic</code></strong></td>
+          <td style="padding: 12px;">Валидатор структур данных</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Удобно превращать JSON GraphQL ответа в типизированные Python объекты</code></td>
+          <td style="padding: 12px;">Нужно писать Pydantic модели</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="library-selection-guide">Рекомендация по выбору для QA:</h3>
+  <ul>
+    <li>Если вам нужен <strong>быстрый старт</strong> и у вас в проекте уже используется <code>httpx</code> или <code>requests</code> — отправляйте GraphQL как POST с диктом <code>{"query": "...", "variables": {...}}</code>.</li>
+    <li>Если вам нужна <strong>надежная автоматизация с проверкой синтаксиса queries, поддержкой WebSocket подписок и DSL</strong> — берите официальную библиотеку <strong><code>gql</code></strong>.</li>
+    <li>Если проект требует <strong>Strict Typing (Type-safe autocompletion)</strong> — используйте <strong><code>sgqlc</code></strong>.</li>
+  </ul>
+</div>
+
+<!-- SECTION 6 -->
+<div class="article-section">
+  <h2 id="pytest-httpx-basic">Часть 6. Практическая автоматизация на PyTest:httpx</h2>
+  <p>Рассмотрим пошаговое создание фреймворка автотестов. Сначала установим зависимости:</p>
+
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">Terminal</span>
+    </div>
+    <pre><code class="language-bash">pip install pytest httpx gql[requests,aiohttp] pydantic ariadne respx pytest-asyncio</code></pre>
+  </div>
+
+  <h3>1. Клиент и фикстуры (conftest.py)</h3>
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">conftest.py</span>
+    </div>
+    <pre><code class="language-python">import pytest
+import httpx
+
+class GraphQLClient:
+    def __init__(self, base_url: str, token: str = None):
+        self.base_url = base_url
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        self.client = httpx.Client(base_url=base_url, headers=headers, timeout=10.0)
+
+    def execute(self, query: str, variables: dict = None):
+        payload = {"query": query}
+        if variables:
+            payload["variables"] = variables
+        response = self.client.post("", json=payload)
+        return response
+
+@pytest.fixture(scope="session")
+def gql_client():
+    client = GraphQLClient(base_url="https://api.spacex.land/graphql")
+    yield client
+    client.client.close()</code></pre>
+  </div>
+
+  <h3>2. Автотест успешного запроса и проверки бизнес-ошибок</h3>
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">test_queries_httpx.py</span>
+    </div>
+    <pre><code class="language-python">import pytest
+
+def test_fetch_company_info(gql_client):
+    query = """
+    query GetCompanyInfo {
+      company {
+        name
+        founder
+        ceo
+      }
+    }
+    """
+    response = gql_client.execute(query)
+    
+    # 1. Проверяем HTTP статус
+    assert response.status_code == 200
+    
+    data = response.json()
+    
+    # 2. Обязательно проверяем отсутствие errors[]
+    assert "errors" not in data, f"GraphQL вернул ошибки: {data.get('errors')}"
+    
+    # 3. Валидируем данные в data
+    company = data["data"]["company"]
+    assert company["name"] == "SpaceX"
+    assert company["founder"] == "Elon Musk"
+
+def test_invalid_field_returns_graphql_error(gql_client):
+    # Запрашиваем несуществующее поле
+    bad_query = """
+    query {
+      company {
+        nonExistentField
+      }
+    }
+    """
+    response = gql_client.execute(bad_query)
+    assert response.status_code == 200  # HTTP статус все равно 200!
+    
+    data = response.json()
+    assert "errors" in data
+    assert "Cannot query field" in data["errors"][0]["message"]</code></pre>
+  </div>
+</div>
+
+<!-- SECTION 7 -->
+<div class="article-section">
+  <h2 id="pytest-gql-advanced">Часть 7. Продвинутые тесты с помощью библиотеки `gql` (Variables & DSL)</h2>
+  <p>Библиотека <code>gql</code> предоставляет гораздо более мощные возможности: валидацию синтаксиса прямо при исполнении, поддержку парсинга документов <code>gql(...)</code> и работу с асинхронными транспортами.</p>
+
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">test_gql_library.py</span>
+    </div>
+    <pre><code class="language-python">import pytest
+from gql import gql, Client
+from gql.transport.requests import RequestsHTTPTransport
+
+@pytest.fixture
+def gql_official_client():
+    transport = RequestsHTTPTransport(
+        url="https://api.spacex.land/graphql",
+        verify=True,
+        retries=2,
+    )
+    return Client(transport=transport, fetch_schema_from_transport=True)
+
+def test_fetch_launches_with_variables(gql_official_client):
+    # gql парсит строку в AST дерево
+    query = gql("""
+        query GetLaunches($limit: Int!) {
+          launches(limit: $limit) {
+            id
+            mission_name
+            launch_year
+          }
+        }
+    """)
+    
+    params = {"limit": 3}
+    
+    # execute возвращает уже распарсенную структуру "data"
+    result = gql_official_client.execute(query, variable_values=params)
+    
+    assert "launches" in result
+    assert len(result["launches"]) == 3
+    assert result["launches"][0]["mission_name"] is not None</code></pre>
+  </div>
+</div>
+
+<!-- SECTION 8 -->
+<div class="article-section">
+  <h2 id="testing-subscriptions">Часть 8. Тестирование GraphQL Subscriptions (WebSockets & Asyncio)</h2>
+  <p>Для тестирования подписок в реальном времени (Subscriptions) нам необходим асинхронный клиент поверх WebSockets. Библиотека <code>gql</code> поддерживает <code>AioHTTPTransport</code> / <code>WebSocketsTransport</code>.</p>
+
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">test_subscriptions.py</span>
+    </div>
+    <pre><code class="language-python">import pytest
+import asyncio
+from gql import gql, Client
+from gql.transport.websockets import WebSocketsTransport
+
+@pytest.mark.asyncio
+async def test_user_created_subscription():
+    # Настраиваем WebSocket транспорт для подписок
+    transport = WebSocketsTransport(
+        url="wss://example.com/graphql",
+        init_payload={"authToken": "Bearer secret_test_token"}
+    )
+    
+    async with Client(transport=transport) as session:
+        subscription_query = gql("""
+            subscription OnUserCreated {
+              userCreated {
+                id
+                email
+              }
+            }
+        """)
+        
+        # Подписываемся на асинхронный генератор событий
+        async for result in session.subscribe(subscription_query):
+            user = result["userCreated"]
+            assert user["id"] is not None
+            assert "@" in user["email"]
+            break  # Выходим после первого полученного сообщения</code></pre>
+  </div>
+</div>
+
+<!-- SECTION 9 -->
+<div class="article-section">
+  <h2 id="schema-validation-pydantic">Часть 9. Валидация ответов через Pydantic & Проверка схемы (SDL Breaking Changes)</h2>
+
+  <h3>1. Валидация ответов Pydantic-моделями</h3>
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">test_pydantic_validation.py</span>
+    </div>
+    <pre><code class="language-python">from pydantic import BaseModel, EmailStr, Field
+from typing import List, Optional
+import pytest
+
+class UserSchema(BaseModel):
+    id: str
+    email: str
+    name: Optional[str] = None
+    role: str = Field(pattern="^(USER|ADMIN)$")
+
+class ListUsersResponse(BaseModel):
+    listUsers: List[UserSchema]
+
+def test_users_schema_validation(gql_client):
+    query = """
+    query {
+      listUsers(limit: 5) {
+        id
+        email
+        name
+        role
+      }
+    }
+    """
+    response = gql_client.execute(query)
+    data = response.json()
+    
+    # Строгая проверка типов через Pydantic. Упадет при несоответствии типов в JSON!
+    validated_data = ListUsersResponse(**data["data"])
+    assert len(validated_data.listUsers) > 0</code></pre>
+  </div>
+
+  <h3>2. Детектирование Breaking Changes в схеме с помощью `graphql-core`</h3>
+  <p>В CI/CD полезно иметь автотест, который сравнивает локальный <code>schema.graphql</code> со схемой на сервере и сообщает об ломающих изменениях (удаление полей, смена типов):</p>
+
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">test_schema_breaking_changes.py</span>
+    </div>
+    <pre><code class="language-python">import pytest
+from graphql import build_schema, find_breaking_changes
+
+def test_no_breaking_changes_in_schema():
+    old_schema_sdl = """
+    type User {
+      id: ID!
+      email: String!
+    }
+    type Query {
+      getUser(id: ID!): User
+    }
+    """
+    
+    new_schema_sdl = """
+    type User {
+      id: ID!
+      # email был удален - это breaking change!
+    }
+    type Query {
+      getUser(id: ID!): User
+    }
+    """
+    
+    old_schema = build_schema(old_schema_sdl)
+    new_schema = build_schema(new_schema_sdl)
+    
+    breaking_changes = find_breaking_changes(old_schema, new_schema)
+    
+    # Должен быть пустой список
+    assert len(breaking_changes) == 0, f"Обнаружены ломающие изменения в схеме: {breaking_changes}"</code></pre>
+  </div>
+</div>
+
+<!-- SECTION 10 -->
+<div class="article-section">
+  <h2 id="mock-server-ariadne">Часть 10. Мокирование GraphQL Сервера на Python</h2>
+  <p>Если бэкенд еще не готов или вы хотите протестировать клиент в изоляции, можно запустить легкий <strong>Mock GraphQL Server</strong> прямо из тестов с помощью библиотеки <code>ariadne</code> или использовать сетевое перехватывание через <code>respx</code>.</p>
+
+  <h3>Пример мокирования сетевых ответов через `respx`</h3>
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">test_mock_respx.py</span>
+    </div>
+    <pre><code class="language-python">import pytest
+import respx
+from httpx import Response
+from conftest import GraphQLClient
+
+@respx.mock
+def test_mocked_graphql_response():
+    client = GraphQLClient(base_url="https://api.my-app.com/graphql")
+    
+    # Мокируем POST запрос на GraphQL эндпоинт
+    respx.post("https://api.my-app.com/graphql").mock(
+        return_value=Response(
+            200,
+            json={
+                "data": {
+                    "getUser": {
+                        "id": "999",
+                        "email": "mocked_user@qalify.ru",
+                        "name": "Mock User"
+                    }
+                }
+            }
+        )
+    )
+    
+    query = "query { getUser(id: \"999\") { id email name } }"
+    response = client.execute(query)
+    
+    assert response.status_code == 200
+    assert response.json()["data"]["getUser"]["email"] == "mocked_user@qalify.ru"</code></pre>
+  </div>
+</div>
+
+<!-- SECTION 11 -->
+<div class="article-section">
+  <h2 id="graphql-security-testing">Часть 11. Тестирование безопасности GraphQL (Security Vulnerabilities)</h2>
+  <p>Графовая природа GraphQL создает уникальный вектор атак, отсутствующий в классическом REST. Обязательно проверьте следующие 4 аспекта:</p>
+
+  <h3>1. Вложенные запросы (Depth Limit Attack / Circular Queries)</h3>
+  <p>Злоумышленник может зациклить связи (пользователь -> заказы -> пользователь -> заказы) и положить базу данных одним запросом с глубиной в 100+ уровней:</p>
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">malicious_depth_query.graphql</span>
+    </div>
+    <pre><code class="language-graphql">query MaliciousRecursiveQuery {
+  getUser(id: "1") {
+    friends {
+      friends {
+        friends {
+          friends {
+            # Вложенность до бесконечности...
+          }
+        }
+      }
+    }
+  }
+}</code></pre>
+  </div>
+  <p><em>Проверка QA:</em> Сервер должен возвращать ошибку валидации при превышении настроенного лимита глубины (например, max depth = 5).</p>
+
+  <h3>2. Пакетные атаки (Batching Attacks & Query Cost Analysis)</h3>
+  <p>В GraphQL можно отправить массив из 500 запросов внутри одного HTTP POST-пакета или перечислить 1000 псевдонимов (aliases) одного и того же вызова для брутфорса паролей/токенов в обход Rate Limiter по IP!</p>
+
+  <h3>3. Отключение Introspection на PROD</h3>
+  <p>Убедитесь, что вызов <code>query { __schema { types { name } } }</code> на продакшен-сервере возвращает ошибку или пустой ответ.</p>
+</div>
+
+<!-- SECTION 12 -->
+<div class="article-section">
+  <h2 id="graphql-performance-k6">Часть 12. Нагрузочное тестирование GraphQL в k6</h2>
+  <p>Для проверки пропускной способности GraphQL под высокой нагрузкой отлично подходит утилита <strong>k6</strong> (JavaScript). Позволяет эмулировать тысячи пользователей, генерирующих гибкие пейлоады.</p>
+
+  <div class="code-window">
+    <div class="code-window-header">
+      <div class="window-dots">
+        <span class="dot dot-red"></span>
+        <span class="dot dot-yellow"></span>
+        <span class="dot dot-green"></span>
+      </div>
+      <span class="window-filename">load_test_graphql.js</span>
+    </div>
+    <pre><code class="language-javascript">import http from 'k6/http';
+import { check, sleep } from 'k6';
+
+export const options = {
+  stages: [
+    { duration: '30s', target: 50 },  # Разогрев до 50 VU
+    { duration: '1m', target: 50 },   # Удержание нагрузки
+    { duration: '10s', target: 0 },   # Спад
+  ],
+};
+
+const query = `
+  query GetLaunches {
+    launches(limit: 5) {
+      id
+      mission_name
+    }
+  }
+`;
+
+export default function () {
+  const url = 'https://api.spacex.land/graphql';
+  const payload = JSON.stringify({ query: query });
+  const params = {
+    headers: {
+      'Content-Type': 'application/json',
+    },
+  };
+
+  const res = http.post(url, payload, params);
+
+  check(res, {
+    'status is 200': (r) => r.status === 200,
+    'no errors in body': (r) => !JSON.parse(r.body).errors,
+  });
+
+  sleep(1);
+}</code></pre>
+  </div>
+</div>
+
+<!-- SECTION 13 -->
+<div class="article-section">
+  <h2 id="test-matrix-checklist">Часть 13. Матрица Тест-кейсов & QA Чек-лист</h2>
+
+  <div style="overflow-x: auto; margin: 20px 0;">
+    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
+      <thead>
+        <tr style="background: rgba(255, 255, 255, 0.05); border-bottom: 2px solid var(--border-color);">
+          <th style="padding: 12px; font-weight: 600;">Область тестирования</th>
+          <th style="padding: 12px; font-weight: 600;">Тест-кейс / Проверка</th>
+          <th style="padding: 12px; font-weight: 600;">Ожидаемый результат</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Синтаксис & Валидация</strong></td>
+          <td style="padding: 12px;">Отправка запроса с синтаксической ошибкой или неверным типом переменной</td>
+          <td style="padding: 12px;">HTTP 200, наличие <code>errors[]</code> с кодом <code>GRAPHQL_VALIDATION_FAILED</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Авторизация (RBAC)</strong></td>
+          <td style="padding: 12px;">Запрос приватного поля без Bearer токена</td>
+          <td style="padding: 12px;">Поле возвращает <code>null</code> или сгенерирована ошибка авторизации в <code>errors[]</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Безопасность (Depth Limit)</strong></td>
+          <td style="padding: 12px;">Отправка запроса с вложенностью глубже лимита (например > 6)</td>
+          <td style="padding: 12px;">Сервер отклоняет запрос до обращения к БД</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Интроспекция на PROD</strong></td>
+          <td style="padding: 12px;">Вызов <code>__schema</code> на боевом сервере</td>
+          <td style="padding: 12px;">Отказ в доступе / Запрет интроспекции</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Подписки (Subscriptions)</strong></td>
+          <td style="padding: 12px;">Проверка обрыва WebSocket соединения и переподключения</td>
+          <td style="padding: 12px;">Корректное закрытие сокета без зависших процессов на сервере</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Контракты Схемы</strong></td>
+          <td style="padding: 12px;">Проверка на breaking changes при обновлении бэкенда</td>
+          <td style="padding: 12px;">Интеграция <code>graphql-core</code> в CI/CD не выдает ошибок деградации</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>📋 Итоговый Чек-лист готовности GraphQL API для QA</h3>
+  <div style="background: rgba(16, 185, 129, 0.05); border: 1px solid rgba(16, 185, 129, 0.2); padding: 20px; border-radius: 12px; margin-top: 20px;">
+    <ul style="list-style: none; padding-left: 0; margin-bottom: 0;">
+      <li style="margin-bottom: 10px;">✅ Автотесты проверяют отсутствие массива <code>errors[]</code> во всех Позитивных сценариях.</li>
+      <li style="margin-bottom: 10px;">✅ Для работы с GraphQL на Python выбрана оптимальная библиотека (<code>gql</code> / <code>httpx</code> / <code>sgqlc</code>).</li>
+      <li style="margin-bottom: 10px;">✅ Структура JSON ответов валидируется строгими Pydantic-схемами.</li>
+      <li style="margin-bottom: 10px;">✅ Покрыты негативные кейсы: невалидные аргументы, отсутствие прав доступа, несуществующие ID.</li>
+      <li style="margin-bottom: 10px;">✅ Проверено поведение при вызове GraphQL Subscriptions по WebSockets.</li>
+      <li style="margin-bottom: 10px;">✅ Настроены проверки безопасности: Depth Limit, Query Cost, отключение Introspection на PROD.</li>
+      <li style="margin-bottom: 0;">✅ Проведено базовое нагрузочное тестирование через k6 или Locust.</li>
+    </ul>
+  </div>
+</div>
