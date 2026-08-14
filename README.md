@@ -17,6 +17,7 @@
   * [Паттерны проектирования в автоматизации](https://qalify.ru/#/article/qa-design-patterns-python) — Page Object, Page Element, Singleton, Builder, Facade, Screenplay.
   * [Live Coding и алгоритмы на собеседовании](https://qalify.ru/#/article/python-interview-algorithms) — 12 задач с разбором Big O и решениями.
 * 🌐 **API & Микросервисы**:
+  * [Тестирование Apache Kafka](https://qalify.ru/#/article/kafka-testing-guide) — архитектура (брокеры, партиции, KRaft), ручное тестирование (Postman, Kafka UI, kcat) и автотесты на Python (confluent-kafka, pytest, testcontainers).
   * [Тестирование GraphQL](https://qalify.ru/#/article/graphql-testing-guide) — Queries, Mutations, Subscriptions, Introspection, Python библиотеки (gql, httpx, sgqlc), моки и безопасность.
   * [Тестирование gRPC сервисов](https://qalify.ru/#/article/grpc-testing-guide) — Protobuf, HTTP/2, PyTest стабы, моки gRPC-сервера и нагрузка через `ghz`.
   * [Виды и тестирование авторизации](https://qalify.ru/#/article/authorization-testing-guide) — Basic Auth, JWT, OAuth 2.0, RBAC, ABAC, BOLA/IDOR.

@@ -1,5 +1,16 @@
 [
   {
+    "id": 12,
+    "slug": "kafka-testing-guide",
+    "title": "Тестирование Apache Kafka",
+    "image": "assets/images/kafka-testing-cover.png",
+    "category": "Интеграции & Kafka",
+    "date": "14 августа 2026",
+    "readTime": "30 мин",
+    "excerpt": "Исчерпывающий гайд по тестированию Apache Kafka: от теории брокера, партиций и Consumer Groups до ручного тестирования (Postman, Kafka UI, kcat), стратегий обработки DLQ, идемпотентности и полноценного AQA фреймворка на Python (confluent-kafka, pytest, testcontainers).",
+    "path": "articles/kafka-testing-guide"
+  },
+  {
     "id": 11,
     "slug": "graphql-testing-guide",
     "title": "Тестирование GraphQL",

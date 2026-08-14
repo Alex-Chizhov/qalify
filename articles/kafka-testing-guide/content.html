@@ -1,0 +1,908 @@
+<div class="article-lead">
+  Apache Kafka стала фундаментом современной событийно-ориентированной (Event-Driven) микросервисной архитектуры и обработки больших потоков данных в реальном времени. В отличие от традиционных очередей сообщений вроде RabbitMQ, Kafka работает как распределенный неизменяемый лог событий (Distributed Commit Log), обеспечивая пропускную способность в миллионы сообщений в секунду. Однако для QA-инженера и специалиста по автоматизации (AQA) тестирование систем на базе Kafka сопряжено с уникальными сложностями: асинхронная природа обработки, отсутствие немедленного HTTP-ответа, партиционирование, необходимость проверки идемпотентности, обработка Dead Letter Queue (DLQ), эволюция схем в Schema Registry и ребалансировка консьюмеров. В этом подробном практическом руководстве мы разберем всю физику Kafka с нуля, научимся проводить ручное тестирование через <strong>Postman</strong>, <strong>Kafka UI</strong> и консольную утилиту <strong>kcat</strong>, спроектируем полную стратегию тест-дизайна и построим надежный фреймворк автотестов на <strong>Python (confluent-kafka, PyTest, Testcontainers)</strong>.
+</div>
+
+<!-- Table of Contents (TOC) with Anchors -->
+<div class="toc-container">
+  <div class="toc-title">📑 Оглавление статьи</div>
+  <div class="toc-grid">
+    
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 1. Теория и архитектура Kafka</span>
+      <ul class="toc-list">
+        <li><a href="#kafka-vs-queues">1. Kafka vs RabbitMQ: Лог событий vs Очередь</a></li>
+        <li><a href="#kafka-anatomy">2. Анатомия Kafka: Топики, Партиции, Офсеты, Сообщения</a></li>
+        <li><a href="#producers-deep-dive">3. Продюсеры: Партиционирование, acks, Идемпотентность</a></li>
+        <li><a href="#brokers-cluster-kraft">4. Брокеры, ISR, Репликация и KRaft</a></li>
+        <li><a href="#consumers-groups-rebalance">5. Консьюмеры, Consumer Groups и Ребалансировка</a></li>
+        <li><a href="#delivery-semantics">6. Семантики доставки: At-least-once vs Exactly-once</a></li>
+        <li><a href="#schema-registry-avro">7. Схемы данных и Confluent Schema Registry</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 2. Что и как тестировать в Kafka</span>
+      <ul class="toc-list">
+        <li><a href="#testing-producers">8. Тестирование Producer: Payload, Headers, Ключи</a></li>
+        <li><a href="#testing-consumers">9. Тестирование Consumer: Логика, Коммиты, Порядок</a></li>
+        <li><a href="#idempotency-testing">10. Проверка идемпотентности консьюмера</a></li>
+        <li><a href="#dlq-retry-patterns">11. Негативные тесты, Poison Pills и Dead Letter Queue</a></li>
+        <li><a href="#schema-evolution-testing">12. Тестирование обратной совместимости схем</a></li>
+        <li><a href="#non-functional-kafka">13. Нефункциональные проверки: Lag и Failover</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 3. Ручное тестирование и GUI</span>
+      <ul class="toc-list">
+        <li><a href="#manual-postman">14. Тестирование Kafka в Postman (Produce & Consume)</a></li>
+        <li><a href="#manual-kafka-ui">15. Работа с Kafka UI (Provectus / AKHQ / Kafdrop)</a></li>
+        <li><a href="#manual-kcat-cli">16. CLI магия с утилитой kcat (kafkacat)</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 4. Автоматизация на Python & PyTest</span>
+      <ul class="toc-list">
+        <li><a href="#python-library-choice">17. Выбор библиотеки: confluent-kafka vs kafka-python</a></li>
+        <li><a href="#qa-framework-architecture">18. Архитектура надежного QA-клиента (Smart Polling)</a></li>
+        <li><a href="#testcontainers-setup">19. Изолированное окружение с Testcontainers</a></li>
+        <li><a href="#pytest-e2e-producer">20. Тест 1: E2E REST API ➡️ Kafka Producer</a></li>
+        <li><a href="#pytest-consumer-db">21. Тест 2: Kafka Consumer ➡️ База данных PostgreSQL</a></li>
+        <li><a href="#pytest-idempotency">22. Тест 3: Проверка дубликатов и идемпотентности</a></li>
+        <li><a href="#pytest-dlq">23. Тест 4: Отправка Poison Pill и проверка DLQ</a></li>
+        <li><a href="#pytest-schema-registry">24. Тест 5: Валидация схемы через Schema Registry</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 5. Чек-лист и Матрица QA</span>
+      <ul class="toc-list">
+        <li><a href="#test-matrix-checklist">25. Сводная матрица тест-кейсов для Kafka</a></li>
+      </ul>
+    </div>
+
+  </div>
+</div>
+
+<!-- SECTION 1 -->
+<div class="article-section">
+  <h2 id="kafka-vs-queues">Часть 1. Архитектура и фундаментальная теория: Всё, что нужно знать QA</h2>
+  <p>Прежде чем приступать к написанию тестов, необходимо четко понимать архитектурную концепцию Apache Kafka. Самая распространенная ошибка начинающих тестировщиков — относиться к Kafka как к «еще одной очереди сообщений вроде RabbitMQ».</p>
+
+  <div style="overflow-x: auto; margin: 20px 0;">
+    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
+      <thead>
+        <tr style="background: rgba(255, 255, 255, 0.05); border-bottom: 2px solid var(--border-color);">
+          <th style="padding: 12px; font-weight: 600;">Критерий</th>
+          <th style="padding: 12px; font-weight: 600;">Классические очереди (RabbitMQ / ActiveMQ)</th>
+          <th style="padding: 12px; font-weight: 600;">Apache Kafka (Distributed Commit Log)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Принцип хранения</strong></td>
+          <td style="padding: 12px;">Транзитное хранение. Сообщение <strong>удаляется</strong> после подтверждения (ACK) консьюмером.</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Неизменяемый распределенный лог на диске (Append-Only Log). Сообщения сохраняются заданное время (Retention).</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Модель чтения</strong></td>
+          <td style="padding: 12px;">Smart Broker / Dumb Consumer (брокер сам отслеживает, кому отдал сообщение).</td>
+          <td style="padding: 12px;"><code style="color: #6366f1;">Dumb Broker / Smart Consumer (консьюмер сам управляет своим указателем — Offset).</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Повторное чтение</strong></td>
+          <td style="padding: 12px;">Невозможно (сообщение уже стерто из очереди).</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Возможно в любой момент: можно сдвинуть офсет назад и перечитать историю за неделю.</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Порядок сообщений</strong></td>
+          <td style="padding: 12px;">В рамках очереди (но нарушается при параллельных воркерах и ретраях).</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Строго гарантирован в рамках одной конкретной партиции (Partition).</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Производительность</strong></td>
+          <td style="padding: 12px;">Десятки тысяч сообщений в секунду (нагрузка на память и CPU при росте очереди).</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Сотни тысяч и миллионы сообщений в секунду за счет Zero-Copy и последовательной записи на диск.</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="kafka-anatomy">Анатомия Kafka: Базовые понятия</h3>
+  <p>Любая система на Kafka состоит из следующих фундаментальных блоков:</p>
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin: 20px 0;">
+    <div style="background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.3); padding: 18px; border-radius: 12px;">
+      <h4 style="color: #6366f1; margin-top: 0;">📦 1. Топик (Topic)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted);">Логический канал / именованная категория для публикации событий (например, <code>orders.v1</code>, <code>payments.events</code>). Топик разделен на физические шарды — <strong>партиции</strong>.</p>
+    </div>
+    <div style="background: rgba(6, 182, 212, 0.08); border: 1px solid rgba(6, 182, 212, 0.3); padding: 18px; border-radius: 12px;">
+      <h4 style="color: #06b6d4; margin-top: 0;">🗂️ 2. Партиция (Partition)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted);">Упорядоченная, неизменяемая последовательность сообщений. Партиции позволяют распределять нагрузку и параллельно читать топик несколькими потребителями.</p>
+    </div>
+    <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); padding: 18px; border-radius: 12px;">
+      <h4 style="color: #10b981; margin-top: 0;">📍 3. Офсет (Offset)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted);">Уникальный целочисленный номер (0, 1, 2, ...), присваиваемый каждому сообщению внутри конкретной партиции. Офсет однозначно идентифицирует позицию записи.</p>
+    </div>
+    <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); padding: 18px; border-radius: 12px;">
+      <h4 style="color: #f59e0b; margin-top: 0;">✉️ 4. Сообщение (Record)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted);">Структура данных, состоящая из <strong>Key</strong> (ключ), <strong>Value</strong> (полезная нагрузка), <strong>Headers</strong> (заголовки/метаданные) и <strong>Timestamp</strong> (временная метка).</p>
+    </div>
+  </div>
+
+  <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; margin: 20px 0;">
+    <h4 style="margin-top: 0; color: var(--text-primary);">🔍 Из чего состоит сообщение (Record) в Kafka?</h4>
+    <ul style="padding-left: 20px; color: var(--text-secondary); font-size: 14px;">
+      <li><strong>Key (Ключ):</strong> Используется для определения партиции (партиционирования). Если ключ задан (например, <code>user_id="12345"</code>), все сообщения с этим ключом <em>гарантированно попадут в одну и ту же партицию</em> и обработаются строго по порядку!</li>
+      <li><strong>Value (Значение / Payload):</strong> Тело сообщения (обычно JSON, Protobuf или Avro).</li>
+      <li><strong>Headers (Заголовки):</strong> Ключ-значение метаданных (байты). Критически важны для QA: здесь передаются <code>correlation-id</code> для сквозной трассировки, <code>event-type</code>, <code>schema-version</code>, <code>traceparent</code> OpenTelemetry.</li>
+      <li><strong>Partition & Offset:</strong> Номер партиции и порядковый номер сообщения в ней.</li>
+      <li><strong>Timestamp:</strong> Время создания события (CreateTime) или время записи брокером (LogAppendTime).</li>
+    </ul>
+  </div>
+
+  <h3 id="producers-deep-dive">Продюсеры (Producers): Партиционирование, acks и Идемпотентность</h3>
+  <p><strong>Producer</strong> — это приложение, публикующее записи в топики Kafka. Для QA ключевыми параметрами продюсера являются:</p>
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 16px 0;">
+    <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-color); padding: 16px; border-radius: 8px;">
+      <strong style="color: #38bdf8;">1. Стратегия партиционирования</strong>
+      <p style="font-size: 13px; margin-top: 6px; color: var(--text-muted);">
+        - <strong>С ключом:</strong> <code>hash(key) % num_partitions</code> (по умолчанию Murmur2 hash).<br>
+        - <strong>Без ключа (null):</strong> Sticky Partitioner / Round-Robin (сообщения пакетируются и распределяются равномерно по партициям).
+      </p>
+    </div>
+    <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-color); padding: 16px; border-radius: 8px;">
+      <strong style="color: #fbbf24;">2. Параметр acks (Подтверждения)</strong>
+      <p style="font-size: 13px; margin-top: 6px; color: var(--text-muted);">
+        - <code>acks=0</code>: Продюсер не ждет ответа (максимальная скорость, риск потери).<br>
+        - <code>acks=1</code>: Лидер записал сообщение на диск.<br>
+        - <code>acks=all</code> (или <code>-1</code>): Сообщение записано лидером и всеми ISR-репликами.
+      </p>
+    </div>
+    <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-color); padding: 16px; border-radius: 8px;">
+      <strong style="color: #10b981;">3. Идемпотентный продюсер</strong>
+      <p style="font-size: 13px; margin-top: 6px; color: var(--text-muted);">
+        Параметр <code>enable.idempotence=true</code> присваивает каждому продюсеру уникальный Producer ID (PID) и порядковый номер Sequence Number. При сбоях сети ретраи не создадут дублей в брокере!
+      </p>
+    </div>
+  </div>
+
+  <h3 id="brokers-cluster-kraft">Брокеры, Кластер, ISR и переход на KRaft</h3>
+  <p>Кластер Kafka состоит из одного или нескольких <strong>Брокеров (Brokers)</strong>. Каждая партиция топика имеет одну реплику-лидера (<strong>Leader</strong>) и несколько реплик-последователей (<strong>Followers</strong>).</p>
+
+  <div style="background: rgba(99, 102, 241, 0.1); border-left: 4px solid #6366f1; padding: 16px; border-radius: 4px; margin: 16px 0;">
+    <strong>💡 Что такое ISR (In-Sync Replicas)?</strong><br>
+    Это список реплик, которые полностью синхронизированы с лидером и не отстают по времени. Если брокер падает, новый лидер выбирается <em>только из участников ISR</em>. Параметр кластера <code>min.insync.replicas=2</code> вместе с <code>acks=all</code> гарантирует, что сообщение никогда не потеряется при падении сервера.
+  </div>
+
+  <div style="background: rgba(6, 182, 212, 0.1); border-left: 4px solid #06b6d4; padding: 16px; border-radius: 4px; margin: 16px 0;">
+    <strong>⚙️ ZooKeeper vs KRaft (Kafka Raft Metadata Mode)</strong><br>
+    Исторически координацией кластера и хранением метаданных занимался Apache ZooKeeper. Начиная с Kafka 3.x и полностью в версиях 4.x ZooKeeper удален и заменен на встроенный консенсус-протокол <strong>KRaft</strong>. Это ускоряет создание миллионов разделов и упрощает локальный запуск тестовых контейнеров.
+  </div>
+
+  <h3 id="consumers-groups-rebalance">Консьюмеры, Consumer Groups и Ребалансировка</h3>
+  <p><strong>Consumer</strong> — сервис, читающий записи из Kafka. Несколько инстансов одного микросервиса объединяются в <strong>Consumer Group</strong> (группу потребителей) с уникальным <code>group.id</code>.</p>
+
+  <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; margin: 20px 0;">
+    <h4 style="margin-top: 0; color: #a78bfa;">🎯 Золотое правило распределения партиций в Consumer Group:</h4>
+    <p style="font-size: 14px; color: var(--text-secondary);">
+      <strong>Одна партиция внутри одной Consumer Group в любой момент времени читается ровно одним консьюмером!</strong>
+    </p>
+    <ul style="padding-left: 20px; color: var(--text-muted); font-size: 13.5px; margin-top: 10px;">
+      <li>Если у топика <strong>4 партиции</strong> и в группе <strong>2 консьюмера</strong> ➡️ каждый читает по 2 партиции.</li>
+      <li>Если у топика <strong>4 партиции</strong> и в группе <strong>4 консьюмера</strong> ➡️ каждый читает ровно по 1 партиции (идеальный параллелизм).</li>
+      <li>Если у топика <strong>4 партиции</strong> и в группе <strong>6 консьюмеров</strong> ➡️ 2 консьюмера будут <em>простаивать (Idle)</em>! Больше консьюмеров, чем партиций, запускать бессмысленно.</li>
+    </ul>
+  </div>
+
+  <p><strong>Ребалансировка (Rebalance):</strong> Процесс перераспределения партиций между консьюмерами при падении одного из них, подключении нового инстанса или изменении количества партиций в топике. В современных версиях применяется <em>Cooperative Sticky Assignor</em>, который не блокирует весь кластер при перестроении (в отличие от старого Eager Rebalance).</p>
+
+  <h3 id="delivery-semantics">Семантики доставки (Delivery Semantics)</h3>
+  <p>Понимание семантики доставки — база для составления тест-кейсов QA инженера:</p>
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 16px 0;">
+    <div style="background: rgba(244, 63, 94, 0.08); border: 1px solid rgba(244, 63, 94, 0.3); padding: 16px; border-radius: 8px;">
+      <strong style="color: #f43f5e;">1. At-most-once (Не более одного раза)</strong>
+      <p style="font-size: 13px; margin-top: 6px; color: var(--text-muted);">
+        Консьюмер сначала коммитит офсет в Kafka, а затем выполняет бизнес-логику. Если сервис упадет во время обработки — <strong>сообщение потеряно навсегда</strong>. Дублей нет, но есть потери.
+      </p>
+    </div>
+    <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); padding: 16px; border-radius: 8px;">
+      <strong style="color: #f59e0b;">2. At-least-once (Хотя бы один раз) — Стандарт!</strong>
+      <p style="font-size: 13px; margin-top: 6px; color: var(--text-muted);">
+        Консьюмер сначала обрабатывает сообщение и сохраняет данные в БД, и только потом коммитит офсет. Если сервис упадет до коммита — сообщение прочитается повторно. Потерь нет, но <strong>возможны дубли</strong>!
+      </p>
+    </div>
+    <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); padding: 16px; border-radius: 8px;">
+      <strong style="color: #10b981;">3. Exactly-once (Ровно один раз)</strong>
+      <p style="font-size: 13px; margin-top: 6px; color: var(--text-muted);">
+        Достигается через Transactional API Kafka, Two-Phase Commit или через <strong>идемпотентную обработку на стороне консьюмера</strong> (проверка <code>message_id</code> в БД/Redis).
+      </p>
+    </div>
+  </div>
+
+  <h3 id="schema-registry-avro">Схемы данных и Confluent Schema Registry</h3>
+  <p>В микросервисах сообщения редко передаются обычным нетипизированным текстом. Чаще используются строгие схемы: <strong>Apache Avro</strong>, <strong>Protobuf</strong> или <strong>JSON Schema</strong>.</p>
+  <p><strong>Schema Registry</strong> — это выделенный HTTP-сервис, где хранятся версии схем. Вместо того чтобы передавать всю схему внутри каждого сообщения (что раздувает трафик), продюсер регистрирует схему, получает <code>Schema ID</code> (например, <code>42</code>) и передает его в первых 5 байтах сообщения (Magic Byte + 4 байта ID). Консьюмер скачивает схему по ID из Registry и десериализует байты.</p>
+
+  <div style="background: rgba(245, 158, 11, 0.1); border-left: 4px solid #f59e0b; padding: 16px; border-radius: 4px; margin: 16px 0;">
+    <strong>⚠️ Режимы совместимости схем (Schema Compatibility):</strong>
+    <ul style="margin-top: 8px; font-size: 13.5px; padding-left: 18px;">
+      <li><strong>BACKWARD (по умолчанию):</strong> Новый консьюмер может читать сообщения, созданные старым продюсером. (Разрешено удалять поля, добавлять optional поля).</li>
+      <li><strong>FORWARD:</strong> Старый консьюмер может читать сообщения, созданные новым продюсером.</li>
+      <li><strong>FULL:</strong> Полная совместимость в обе стороны (Backward + Forward).</li>
+      <li><strong>NONE:</strong> Проверка совместимости отключена (опасно для продакшена!).</li>
+    </ul>
+  </div>
+</div>
+
+<!-- SECTION 2 -->
+<div class="article-section">
+  <h2 id="testing-producers">Часть 2. Что и как тестировать в Kafka: Стратегия и Тест-дизайн</h2>
+  <p>Тестирование событийно-ориентированных систем кардинально отличается от классического тестирования синхронных REST API. Тестировщику необходимо разделить проверки на уровень продюсера, уровень консьюмера, валидацию схем и инфраструктурные сценарии.</p>
+
+  <h3 id="testing-producers-checklist">1. Что тестировать на уровне Producer (Сервис-издатель)</h3>
+  <ul style="padding-left: 20px; font-size: 14.5px; color: var(--text-secondary); line-height: 1.8;">
+    <li>✅ <strong>Корректность целевого топика:</strong> Событие уходит строго в назначенный топик (например, <code>billing.invoices.v1</code>, а не в тестовый или дефолтный).</li>
+    <li>✅ <strong>Ключ партиционирования (Message Key):</strong> Проверка, что ключ задан корректно (например, <code>order_id</code> или <code>account_id</code>), чтобы все связанные события по одной сущности попадали в одну партицию и обрабатывались строго последовательно.</li>
+    <li>✅ <strong>Payload & Структура:</strong> Проверка типов полей, обязательных параметров, форматов дат (ISO-8601 UTC), денежных сумм (Decimal в виде строки/копеек во избежание float-ошибок округления).</li>
+    <li>✅ <strong>Headers (Заголовки):</strong> Наличие <code>trace_id</code> / <code>x-correlation-id</code>, <code>event_type</code>, <code>event_timestamp</code>, <code>source_service</code>. Это основа для мониторинга в Jaeger/Kibana.</li>
+    <li>✅ <strong>Паттерн Transactional Outbox:</strong> Если сервис сохраняет заказ в PostgreSQL и публикует событие в Kafka, убедитесь: если транзакция в БД откатилась (Rollback) — сообщение в Kafka <em>НЕ должно уйти</em>!</li>
+    <li>✅ <strong>Поведение при недоступности Kafka:</strong> Если брокер недоступен (network timeout), складывает ли сервис сообщения в локальный буфер / Outbox-таблицу или молча теряет данные?</li>
+  </ul>
+
+  <h3 id="testing-consumers">2. Что тестировать на уровне Consumer (Сервис-подписчик)</h3>
+  <ul style="padding-left: 20px; font-size: 14.5px; color: var(--text-secondary); line-height: 1.8;">
+    <li>✅ <strong>Корректность бизнес-логики:</strong> Получив сообщение из Kafka, консьюмер изменяет состояние в БД, вызывает внешние сервисы или генерирует ответные события.</li>
+    <li>✅ <strong>Фильтрация и игнорирование нерелевантных событий:</strong> Если в топик пришло событие неизвестного типа (например, <code>UserAvatarUpdated</code> в сервисе биллинга), консьюмер должен корректно закоммитить офсет и не падать.</li>
+    <li>✅ <strong>Порядок обработки (Ordering):</strong> Если отправлены сообщения <code>OrderCreated</code> ➡️ <code>OrderPaid</code> ➡️ <code>OrderShipped</code> с одинаковым ключом, сервис обязан обработать их строго в этой последовательности.</li>
+    <li>✅ <strong>Корректность коммита смещения (Offset Commit):</strong> Офсет коммитится <em>только после успешной обработки</em>. При краше сервиса в середине транзакции незавершенное сообщение должно вычитаться заново после рестарта.</li>
+  </ul>
+
+  <h3 id="idempotency-testing">3. Проверка Идемпотентности (Consumer Idempotency) — КРИТИЧЕСКИ ВАЖНО!</h3>
+  <div style="background: rgba(244, 63, 94, 0.08); border-left: 4px solid #f43f5e; padding: 16px; border-radius: 4px; margin: 16px 0;">
+    <strong>🔥 Главная боль асинхронных систем: ДУБЛИКАТЫ СООБЩЕНИЙ</strong><br>
+    Поскольку Kafka гарантирует семантику <em>At-least-once</em>, при сетевых флапах, ребалансировках или ретраях продюсера консьюмер <strong>обязательно получит одно и то же сообщение дважды</strong>. Если сервис не идемпотентен, пользователь получит двойное списание денег или дубликат заказа!
+  </div>
+  <p><strong>Тест-кейс на идемпотентность:</strong> Отправить в топик сообщение с <code>event_id="evt-999"</code> ➡️ Дождаться успешной обработки ➡️ Отправить точно такое же сообщение повторно ➡️ <strong>Ожидаемый результат:</strong> В базе данных не появилось дубликатов записей, баланс не списан повторно, статус ответа — idempotent success / duplicate ignored.</p>
+
+  <h3 id="dlq-retry-patterns">4. Негативные сценарии, Poison Pills и Dead Letter Queue (DLQ)</h3>
+  <p>Что произойдет, если в топик попадет поврежденное сообщение (<strong>Poison Pill</strong> — «отравленная пилюля»), например, невалидный JSON, отсутствующее обязательное поле или неподдерживаемая версия схемы?</p>
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin: 20px 0;">
+    <div style="background: rgba(244, 63, 94, 0.08); border: 1px solid rgba(244, 63, 94, 0.3); padding: 18px; border-radius: 12px;">
+      <h4 style="color: #f43f5e; margin-top: 0;">❌ Катастрофический сценарий (Без DLQ)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted);">Консьюмер падает с <code>JsonParseException</code> ➡️ Перезапускается ➡️ Снова вычитывает то же сообщение с того же офсета ➡️ Снова падает. Вся партиция встает намертво (<strong>Consumer Blocked / Crash Loop</strong>)!</p>
+    </div>
+    <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); padding: 18px; border-radius: 12px;">
+      <h4 style="color: #10b981; margin-top: 0;">✅ Правильный паттерн (Retry Topics + DLQ)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted);">При ошибке консьюмер делает N попыток (например, в топики <code>orders.retry-1</code>, <code>orders.retry-2</code>), а при фатальной ошибке перекладывает запись в <code>orders.DLQ</code> с заголовками <code>x-error-message</code> и <code>x-stacktrace</code>, коммитит офсет и продолжает работу!</p>
+    </div>
+  </div>
+
+  <h3 id="schema-evolution-testing">5. Тестирование совместимости схем (Schema Evolution)</h3>
+  <ul style="padding-left: 20px; font-size: 14px; color: var(--text-secondary);">
+    <li><strong>Тест добавления поля:</strong> Добавляем новое optional поле с <code>default</code> значением в Avro-схему ➡️ Проверяем, что старые продюсеры могут публиковать данные, а новые консьюмеры успешно читают их.</li>
+    <li><strong>Тест несовместимого изменения (Breaking Change):</strong> Пытаемся удалить обязательное поле или изменить тип с <code>string</code> на <code>int</code> ➡️ Schema Registry должен отклонить регистрацию схемы с ошибкой <code>422 Unprocessable Entity / Incompatible schema</code>.</li>
+  </ul>
+
+  <h3 id="non-functional-kafka">6. Нефункциональные проверки (Lag, Rebalance, Chaos)</h3>
+  <ul style="padding-left: 20px; font-size: 14px; color: var(--text-secondary);">
+    <li><strong>Consumer Lag:</strong> Разница между последним офсетом в топике (Log End Offset) и текущим офсетом консьюмера (Current Offset). Если лаг непрерывно растет — сервис не справляется с нагрузкой.</li>
+    <li><strong>Rebalance Storms:</strong> Проверка стабильности сервиса при масштабировании подов в Kubernetes (добавление/удаление реплик).</li>
+    <li><strong>Broker Failover:</strong> Убийство брокера-лидера во время активного потока сообщений (Chaos Engineering). Сообщения не должны теряться при <code>acks=all</code> и <code>min.insync.replicas=2</code>.</li>
+  </ul>
+</div>
+
+<!-- SECTION 3 -->
+<div class="article-section">
+  <h2 id="manual-postman">Часть 3. Ручное тестирование Kafka: Инструменты, GUI и CLI</h2>
+  <p>Прежде чем приступать к автотестам, QA инженеру необходимо исследовать топики и отлаживать сообщения вручную. Рассмотрим три ключевых инструмента: <strong>Postman</strong>, <strong>Kafka UI</strong> и <strong>kcat</strong>.</p>
+
+  <h3>1. Ручное тестирование в Postman (Kafka Request)</h3>
+  <p>Начиная с версии v10+, Postman поддерживает нативный протокол Apache Kafka без необходимости писать REST-прокси!</p>
+
+  <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; margin: 20px 0;">
+    <h4 style="margin-top: 0; color: #38bdf8;">🛠️ Пошаговый алгоритм работы с Kafka в Postman:</h4>
+    <ol style="padding-left: 20px; color: var(--text-secondary); font-size: 14px; line-height: 1.8;">
+      <li><strong>Создание запроса:</strong> Нажмите <strong>New ➡️ Kafka Request</strong>.</li>
+      <li><strong>Настройка подключения (Connection):</strong>
+        <ul style="margin-top: 4px;">
+          <li>Укажите <code>Bootstrap Servers</code>: например, <code>kafka.dev.internal:9092</code>.</li>
+          <li>Вкладка <strong>Authentication</strong>: выберите <code>No Auth</code>, <code>SASL/PLAIN</code>, <code>SASL/SCRAM-256/512</code> или <code>TLS Client Certificate</code>.</li>
+        </ul>
+      </li>
+      <li><strong>Режим Produce (Отправка сообщений):</strong>
+        <ul style="margin-top: 4px;">
+          <li>Выберите вкладку <strong>Produce</strong> и укажите имя топика (например, <code>orders.v1</code>).</li>
+          <li>Задайте <strong>Key</strong> (например, <code>ORD-10025</code>) и <strong>Value</strong> (JSON payload).</li>
+          <li>В секции <strong>Headers</strong> добавьте заголовки: <code>x-correlation-id: 7f8a9b-test</code>, <code>x-event-type: OrderCreated</code>.</li>
+          <li>Нажмите кнопку <strong>Send</strong> — Postman покажет статус доставки, партицию и полученный офсет.</li>
+        </ul>
+      </li>
+      <li><strong>Режим Consume (Чтение сообщений в реальном времени):</strong>
+        <ul style="margin-top: 4px;">
+          <li>Переключитесь на вкладку <strong>Consume</strong>.</li>
+          <li>Выберите режим чтения: <code>Latest</code> (новые сообщения) или <code>Earliest</code> (все сообщения с начала топика).</li>
+          <li>Нажмите <strong>Connect</strong> — вы увидите живой поток входящих сообщений с их ключами, оффсетами, временными метками и заголовками в реальном времени!</li>
+        </ul>
+      </li>
+    </ol>
+  </div>
+
+  <h3 id="manual-kafka-ui">2. Веб-интерфейсы: Kafka UI (Provectus), AKHQ, Kafdrop</h3>
+  <p>Для глубокого визуального анализа кластера незаменимы специализированные веб-панели. Самым популярным решением с открытым исходным кодом является <strong>Kafka UI (Provectus)</strong>.</p>
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin: 20px 0;">
+    <div style="background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.3); padding: 18px; border-radius: 12px;">
+      <h4 style="color: #6366f1; margin-top: 0;">🔍 Инспекция сообщений & Фильтры</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted);">Поиск по офсету, временной метке, партиции или полнотекстовый поиск по ключам, заголовкам и JSON-полям с помощью JavaScript/JSONPath фильтров.</p>
+    </div>
+    <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); padding: 18px; border-radius: 12px;">
+      <h4 style="color: #10b981; margin-top: 0;">⏱️ Мониторинг Consumer Lag</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted);">Просмотр активных групп потребителей, списка задействованных подов и отставания (Lag) по каждой партиции в реальном времени.</p>
+    </div>
+    <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); padding: 18px; border-radius: 12px;">
+      <h4 style="color: #f59e0b; margin-top: 0;">🔄 Сброс оффсетов (Reset Offset)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted);">Возможность сдвинуть указатель группы на N сообщений назад или на конкретную дату, чтобы воспроизвести баг на тестовом стенде без перезапуска продюсеров!</p>
+    </div>
+  </div>
+
+  <h3 id="manual-kcat-cli">3. Консольный швейцарский нож: kcat (kafkacat)</h3>
+  <p><strong>kcat</strong> — легковесная, сверхбыстрая CLI-утилита на C/C++ (librdkafka), которая должна быть в арсенале каждого QA инженера.</p>
+
+  <div class="code-block-wrapper" style="margin: 16px 0;">
+    <div class="code-header" style="display: flex; justify-content: space-between; background: #1e293b; padding: 8px 16px; border-radius: 8px 8px 0 0; font-family: monospace; font-size: 13px; color: #94a3b8;">
+      <span>BASH: Шпаргалка по командам kcat для QA</span>
+    </div>
+    <pre style="margin: 0; padding: 16px; background: #0f172a; border-radius: 0 0 8px 8px; overflow-x: auto; color: #e2e8f0; font-family: 'JetBrains Mono', Consolas, monospace; font-size: 13px; line-height: 1.5;"><code># 1. Просмотр метаданных кластера (топики, партиции, лидеры)
+kcat -b localhost:9092 -L
+
+# 2. Вычитать последние 5 сообщений из топика orders.v1
+kcat -b localhost:9092 -t orders.v1 -C -o -5 -e
+
+# 3. Вычитать сообщения с красивым форматированием (партиция, офсет, ключ, заголовки, тело)
+kcat -b localhost:9092 -t orders.v1 -C \
+  -f '\n📍 Partition: %p | Offset: %o | Key: %k\n📋 Headers: %h\n📦 Payload: %s\n'
+
+# 4. Отправить сообщение с ключом и заголовками вручную
+echo '{"order_id": "ORD-123", "amount": 1500, "status": "NEW"}' | \
+  kcat -b localhost:9092 -t orders.v1 -P \
+  -k "ORD-123" \
+  -H "x-correlation-id=test-uuid-001" \
+  -H "x-source-app=QA-Manual"
+
+# 5. Чтение с интеграцией Confluent Schema Registry (декодирование Avro)
+kcat -b localhost:9092 -t orders.avro.v1 -C \
+  -r http://localhost:8081 -s value=avro</code></pre>
+  </div>
+</div>
+
+<!-- SECTION 4 -->
+<div class="article-section">
+  <h2 id="python-library-choice">Часть 4. Автоматизация тестирования Kafka на Python и PyTest</h2>
+  <p>Переходим к автоматизации. Построим надежный, расширяемый и быстрый тестовый фреймворк на Python.</p>
+
+  <h3>Выбор библиотеки: confluent-kafka vs kafka-python</h3>
+  <div style="overflow-x: auto; margin: 16px 0;">
+    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
+      <thead>
+        <tr style="background: rgba(255, 255, 255, 0.05); border-bottom: 2px solid var(--border-color);">
+          <th style="padding: 12px;">Параметр</th>
+          <th style="padding: 12px;">confluent-kafka (Рекомендуется! 🏆)</th>
+          <th style="padding: 12px;">kafka-python</th>
+          <th style="padding: 12px;">aiokafka</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Основа</strong></td>
+          <td style="padding: 12px;"><code style="color: #10b981;">C-библиотека librdkafka (Официальный клиент Confluent)</code></td>
+          <td style="padding: 12px;">Чистый Python (Pure Python)</td>
+          <td style="padding: 12px;">Pure Python + Asyncio</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Поддержка</strong></td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Активно развивается, полная поддержка Kafka 3.x/4.x</code></td>
+          <td style="padding: 12px;"><code style="color: #f43f5e;">Заброшена / Редкие обновления</code></td>
+          <td style="padding: 12px;">Поддерживается сообществом</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Schema Registry</strong></td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Встроена (Avro, Protobuf, JSON Schema)</code></td>
+          <td style="padding: 12px;">Только через сторонние костыли</td>
+          <td style="padding: 12px;">Сторонние библиотеки</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="qa-framework-architecture">Архитектура надежного QA-клиента (Smart Polling)</h3>
+  <p>Главный враг стабильности тестов в Kafka — вызовы <code>time.sleep(5)</code>. В распределенной среде сообщение может прийти за 15 миллисекунд, а может за 2 секунды. Фиксированные слипы делают прогон тестов бесконечно долгим, либо приводят к флакующим падениям (flaky tests).</p>
+  <p>Решение — <strong>Smart Polling Helper</strong>, который опрашивает брокер с гибким таймаутом и фильтрует сообщения по <code>correlation_id</code> или ключу в рамках изолированного запуска.</p>
+
+  <div class="code-block-wrapper" style="margin: 16px 0;">
+    <div class="code-header" style="display: flex; justify-content: space-between; background: #1e293b; padding: 8px 16px; border-radius: 8px 8px 0 0; font-family: monospace; font-size: 13px; color: #94a3b8;">
+      <span>PYTHON: kafka_helper.py (Smart Producer & Consumer Client)</span>
+    </div>
+    <pre style="margin: 0; padding: 16px; background: #0f172a; border-radius: 0 0 8px 8px; overflow-x: auto; color: #e2e8f0; font-family: 'JetBrains Mono', Consolas, monospace; font-size: 13px; line-height: 1.5;"><code>import json
+import time
+import uuid
+from typing import Any, Dict, List, Optional
+from confluent_kafka import Producer, Consumer, KafkaError, KafkaException, Message
+
+
+class KafkaClientHelper:
+    """
+    Высокоуровневый клиент для надежного тестирования Kafka в PyTest.
+    Поддерживает изоляцию по Correlation ID, гибкий поллинг и валидацию заголовков.
+    """
+    def __init__(self, bootstrap_servers: str):
+        self.bootstrap_servers = bootstrap_servers
+        self._producer = Producer({
+            'bootstrap.servers': self.bootstrap_servers,
+            'client.id': 'qa-automation-producer',
+            'acks': 'all',
+            'enable.idempotence': True,
+            'retries': 3
+        })
+
+    def produce_message(
+        self,
+        topic: str,
+        value: Dict[str, Any],
+        key: Optional[str] = None,
+        headers: Optional[Dict[str, str]] = None
+    ) -> None:
+        """Синхронная отправка JSON сообщения с подтверждением доставки."""
+        serialized_value = json.dumps(value).encode('utf-8')
+        serialized_key = key.encode('utf-8') if key else None
+        
+        # Преобразуем заголовки в формат confluent-kafka: List of (key, bytes)
+        raw_headers = []
+        if headers:
+            for h_key, h_val in headers.items():
+                raw_headers.append((h_key, str(h_val).encode('utf-8')))
+
+        def delivery_report(err, msg: Message):
+            if err is not None:
+                raise KafkaException(f"Delivery failed for message: {err}")
+
+        self._producer.produce(
+            topic=topic,
+            value=serialized_value,
+            key=serialized_key,
+            headers=raw_headers,
+            callback=delivery_report
+        )
+        self._producer.flush(timeout=5.0)
+
+    def consume_message_by_criteria(
+        self,
+        topic: str,
+        timeout: float = 10.0,
+        correlation_id: Optional[str] = None,
+        expected_key: Optional[str] = None,
+        header_filters: Optional[Dict[str, str]] = None
+    ) -> Dict[str, Any]:
+        """
+        Умный поллинг: слушает топик до нахождения сообщения с нужным
+        correlation_id / key / headers без фиксированных sleep!
+        """
+        # Создаем временную уникальную Consumer Group для изолированного прогона
+        unique_group = f"qa-consumer-{uuid.uuid4().hex[:8]}"
+        consumer = Consumer({
+            'bootstrap.servers': self.bootstrap_servers,
+            'group.id': unique_group,
+            'auto.offset.reset': 'earliest',
+            'enable.auto.commit': True
+        })
+
+        consumer.subscribe([topic])
+        start_time = time.time()
+
+        try:
+            while (time.time() - start_time) < timeout:
+                msg = consumer.poll(timeout=0.5)
+                if msg is None:
+                    continue
+                if msg.error():
+                    if msg.error().code() == KafkaError._PARTITION_EOF:
+                        continue
+                    raise KafkaException(msg.error())
+
+                # Извлекаем заголовки в словарь
+                msg_headers = {}
+                if msg.headers():
+                    for h_k, h_v in msg.headers():
+                        msg_headers[h_k] = h_v.decode('utf-8') if h_v else ""
+
+                # Проверяем фильтр по correlation_id
+                if correlation_id and msg_headers.get('x-correlation-id') != correlation_id:
+                    continue
+
+                # Проверяем фильтр по ключу
+                msg_key = msg.key().decode('utf-8') if msg.key() else None
+                if expected_key and msg_key != expected_key:
+                    continue
+
+                # Проверяем кастомные заголовки
+                if header_filters:
+                    matches = all(msg_headers.get(k) == v for k, v in header_filters.items())
+                    if not matches:
+                        continue
+
+                # Парсим JSON тело
+                parsed_value = json.loads(msg.value().decode('utf-8'))
+                return {
+                    'key': msg_key,
+                    'value': parsed_value,
+                    'headers': msg_headers,
+                    'partition': msg.partition(),
+                    'offset': msg.offset()
+                }
+
+            raise TimeoutError(
+                f"Message not found in topic '{topic}' within {timeout}s! "
+                f"Filters: correlation_id={correlation_id}, key={expected_key}"
+            )
+        finally:
+            consumer.close()</code></pre>
+  </div>
+
+  <h3 id="testcontainers-setup">Настройка Testcontainers для изолированных тестов</h3>
+  <p>С библиотекой <code>testcontainers-python</code> вам не нужно поднимать Kafka вручную на CI/CD сервере. Контейнер стартует автоматически перед началом тестов и уничтожается после их завершения.</p>
+
+  <div class="code-block-wrapper" style="margin: 16px 0;">
+    <div class="code-header" style="display: flex; justify-content: space-between; background: #1e293b; padding: 8px 16px; border-radius: 8px 8px 0 0; font-family: monospace; font-size: 13px; color: #94a3b8;">
+      <span>PYTHON: conftest.py (PyTest Fixtures & Testcontainers)</span>
+    </div>
+    <pre style="margin: 0; padding: 16px; background: #0f172a; border-radius: 0 0 8px 8px; overflow-x: auto; color: #e2e8f0; font-family: 'JetBrains Mono', Consolas, monospace; font-size: 13px; line-height: 1.5;"><code>import uuid
+import pytest
+from testcontainers.kafka import KafkaContainer
+from kafka_helper import KafkaClientHelper
+
+
+@pytest.fixture(scope="session")
+def kafka_container():
+    """Запуск легковесного Kafka контейнера (KRaft mode) на время тестовой сессии."""
+    with KafkaContainer("confluentinc/cp-kafka:7.5.0") as kafka:
+        yield kafka
+
+
+@pytest.fixture(scope="session")
+def kafka_helper(kafka_container):
+    """Инициализация QA клиента для работы с кластером."""
+    bootstrap_server = kafka_container.get_bootstrap_server()
+    return KafkaClientHelper(bootstrap_server)
+
+
+@pytest.fixture
+def correlation_id() -> str:
+    """Генератор уникального correlation_id для изолированного трекинга сообщений."""
+    return f"qa-trace-{uuid.uuid4()}"</code></pre>
+  </div>
+
+  <h3 id="pytest-e2e-producer">Тест 1: End-to-End — REST API ➡️ Kafka Producer</h3>
+  <p><strong>Сценарий:</strong> Клиент вызывает эндпоинт <code>POST /api/v1/orders</code>. Сервис сохраняет заказ и обязан опубликовать событие <code>OrderCreated</code> в топик <code>orders.events.v1</code>.</p>
+
+  <div class="code-block-wrapper" style="margin: 16px 0;">
+    <div class="code-header" style="display: flex; justify-content: space-between; background: #1e293b; padding: 8px 16px; border-radius: 8px 8px 0 0; font-family: monospace; font-size: 13px; color: #94a3b8;">
+      <span>PYTHON: test_order_creation_producer.py</span>
+    </div>
+    <pre style="margin: 0; padding: 16px; background: #0f172a; border-radius: 0 0 8px 8px; overflow-x: auto; color: #e2e8f0; font-family: 'JetBrains Mono', Consolas, monospace; font-size: 13px; line-height: 1.5;"><code>import httpx
+import pytest
+
+
+def test_create_order_publishes_kafka_event(kafka_helper, correlation_id):
+    order_payload = {
+        "user_id": "usr-8899",
+        "items": [{"item_id": "sku-1", "quantity": 2, "price": 499.0}],
+        "total_amount": 998.0
+    }
+
+    # 1. Отправляем HTTP запрос на создание заказа с trace-заголовком
+    response = httpx.post(
+        "http://localhost:8080/api/v1/orders",
+        json=order_payload,
+        headers={"x-correlation-id": correlation_id}
+    )
+    assert response.status_code == 201
+    created_order = response.json()
+    order_id = created_order["order_id"]
+
+    # 2. Вычитываем событие из Kafka по нашему correlation_id
+    event = kafka_helper.consume_message_by_criteria(
+        topic="orders.events.v1",
+        correlation_id=correlation_id,
+        timeout=8.0
+    )
+
+    # 3. Валидация события
+    assert event["key"] == order_id, "Key сообщения должен совпадать с order_id для строгого порядка!"
+    assert event["headers"]["x-event-type"] == "OrderCreated"
+    
+    payload = event["value"]
+    assert payload["order_id"] == order_id
+    assert payload["user_id"] == "usr-8899"
+    assert payload["total_amount"] == 998.0
+    assert payload["status"] == "CREATED"
+    assert "created_at" in payload</code></pre>
+  </div>
+
+  <h3 id="pytest-consumer-db">Тест 2: Kafka Consumer ➡️ Обновление в БД PostgreSQL</h3>
+  <p><strong>Сценарий:</strong> Эмулируем внешнюю платежную систему. Публикуем событие <code>PaymentSucceeded</code> в топик <code>payments.events.v1</code>. Наш сервис-консьюмер должен вычитать его и перевести статус заказа в PostgreSQL в <code>PAID</code>.</p>
+
+  <div class="code-block-wrapper" style="margin: 16px 0;">
+    <div class="code-header" style="display: flex; justify-content: space-between; background: #1e293b; padding: 8px 16px; border-radius: 8px 8px 0 0; font-family: monospace; font-size: 13px; color: #94a3b8;">
+      <span>PYTHON: test_payment_consumer_integration.py</span>
+    </div>
+    <pre style="margin: 0; padding: 16px; background: #0f172a; border-radius: 0 0 8px 8px; overflow-x: auto; color: #e2e8f0; font-family: 'JetBrains Mono', Consolas, monospace; font-size: 13px; line-height: 1.5;"><code>import time
+import pytest
+
+
+def test_payment_consumer_updates_order_status(kafka_helper, db_connection, correlation_id):
+    order_id = "ORD-TEST-555"
+    
+    # Подготавливаем тестовые данные в БД (заказ в статусе PENDING)
+    db_connection.execute("INSERT INTO orders (id, status, amount) VALUES (%s, %s, %s)", (order_id, "PENDING", 1500.0))
+
+    payment_event = {
+        "payment_id": "pay-uuid-777",
+        "order_id": order_id,
+        "amount": 1500.0,
+        "status": "SUCCESS"
+    }
+
+    # 1. Продюсим событие оплаты в топик платежей
+    kafka_helper.produce_message(
+        topic="payments.events.v1",
+        key=order_id,
+        value=payment_event,
+        headers={"x-correlation-id": correlation_id, "x-event-type": "PaymentSucceeded"}
+    )
+
+    # 2. Ожидаем асинхронного обновления статуса в БД через поллинг
+    updated = False
+    start_time = time.time()
+    while time.time() - start_time < 7.0:
+        row = db_connection.query_one("SELECT status FROM orders WHERE id = %s", (order_id,))
+        if row and row["status"] == "PAID":
+            updated = True
+            break
+        time.sleep(0.3)
+
+    assert updated is True, f"Консьюмер не обновил статус заказа {order_id} в БД до PAID!"</code></pre>
+  </div>
+
+  <h3 id="pytest-idempotency">Тест 3: Тест на идемпотентность консьюмера</h3>
+  <p><strong>Сценарий:</strong> Отправляем два одинаковых события <code>BonusAwarded</code> с одним <code>transaction_id</code>. Проверяем, что бонусы начислены ровно один раз.</p>
+
+  <div class="code-block-wrapper" style="margin: 16px 0;">
+    <div class="code-header" style="display: flex; justify-content: space-between; background: #1e293b; padding: 8px 16px; border-radius: 8px 8px 0 0; font-family: monospace; font-size: 13px; color: #94a3b8;">
+      <span>PYTHON: test_consumer_idempotency.py</span>
+    </div>
+    <pre style="margin: 0; padding: 16px; background: #0f172a; border-radius: 0 0 8px 8px; overflow-x: auto; color: #e2e8f0; font-family: 'JetBrains Mono', Consolas, monospace; font-size: 13px; line-height: 1.5;"><code>import time
+import pytest
+
+
+def test_consumer_ignores_duplicate_events(kafka_helper, db_connection, correlation_id):
+    user_id = "usr-100"
+    tx_id = "tx-unique-idemp-999"
+    
+    # Начальный баланс пользователя = 100 баллов
+    db_connection.execute("UPDATE users SET bonus_balance = 100 WHERE id = %s", (user_id,))
+
+    event_payload = {
+        "transaction_id": tx_id,
+        "user_id": user_id,
+        "bonus_amount": 50
+    }
+
+    # 1. Первая отправка события
+    kafka_helper.produce_message(
+        topic="loyalty.bonuses.v1",
+        key=user_id,
+        value=event_payload,
+        headers={"x-correlation-id": correlation_id}
+    )
+
+    # Ждем первого начисления
+    time.sleep(2.0)
+    user = db_connection.query_one("SELECT bonus_balance FROM users WHERE id = %s", (user_id,))
+    assert user["bonus_balance"] == 150, "Бонусы за первую операцию должны быть начислены (+50)!"
+
+    # 2. ВТОРАЯ отправка ТОЧНО ТАКОГО ЖЕ события (симуляция дубля при сбое сети)
+    kafka_helper.produce_message(
+        topic="loyalty.bonuses.v1",
+        key=user_id,
+        value=event_payload,
+        headers={"x-correlation-id": correlation_id}
+    )
+
+    time.sleep(2.0)
+    user_after_duplicate = db_connection.query_one("SELECT bonus_balance FROM users WHERE id = %s", (user_id,))
+    
+    # 3. Ключевая проверка: баланс по-прежнему 150, а не 200!
+    assert user_after_duplicate["bonus_balance"] == 150, (
+        f"Ошибка идемпотентности! Баланс изменился до {user_after_duplicate['bonus_balance']} при повторном сообщении!"
+    )</code></pre>
+  </div>
+
+  <h3 id="pytest-dlq">Тест 4: Отправка Poison Pill и проверка Dead Letter Queue (DLQ)</h3>
+  <p><strong>Сценарий:</strong> Отправляем сообщение с поврежденной структурой (отсутствует обязательное поле <code>amount</code>). Проверяем, что консьюмер не завис, а переложил битое сообщение в <code>orders.dlq</code> с метаданными ошибки.</p>
+
+  <div class="code-block-wrapper" style="margin: 16px 0;">
+    <div class="code-header" style="display: flex; justify-content: space-between; background: #1e293b; padding: 8px 16px; border-radius: 8px 8px 0 0; font-family: monospace; font-size: 13px; color: #94a3b8;">
+      <span>PYTHON: test_dead_letter_queue.py</span>
+    </div>
+    <pre style="margin: 0; padding: 16px; background: #0f172a; border-radius: 0 0 8px 8px; overflow-x: auto; color: #e2e8f0; font-family: 'JetBrains Mono', Consolas, monospace; font-size: 13px; line-height: 1.5;"><code>import pytest
+
+
+def test_poison_pill_redirects_to_dlq(kafka_helper, correlation_id):
+    # Невалидный payload: пропущено обязательное поле amount, неверный тип user_id
+    broken_payload = {
+        "order_id": "ORD-BROKEN-666",
+        "user_id": 99999,  # Ожидалась строка
+        "broken_data": True
+    }
+
+    # 1. Отправляем ядовитое сообщение в рабочий топик
+    kafka_helper.produce_message(
+        topic="orders.events.v1",
+        key="ORD-BROKEN-666",
+        value=broken_payload,
+        headers={"x-correlation-id": correlation_id}
+    )
+
+    # 2. Слушаем Dead Letter Queue топик
+    dlq_message = kafka_helper.consume_message_by_criteria(
+        topic="orders.events.v1.DLQ",
+        correlation_id=correlation_id,
+        timeout=10.0
+    )
+
+    # 3. Валидируем сохранность исходных данных и причину попадания в DLQ
+    assert dlq_message["value"] == broken_payload
+    assert "x-error-reason" in dlq_message["headers"], "DLQ сообщение должно содержать заголовок с описанием ошибки!"
+    assert "ValidationError" in dlq_message["headers"]["x-error-reason"]
+    assert dlq_message["headers"]["x-original-topic"] == "orders.events.v1"</code></pre>
+  </div>
+
+  <h3 id="pytest-schema-registry">Тест 5: Валидация схемы через Confluent Schema Registry (Avro)</h3>
+  <p>При использовании Apache Avro мы проверяем, что данные строго сериализуются и соответствуют зарегистрированной в Schema Registry схеме.</p>
+
+  <div class="code-block-wrapper" style="margin: 16px 0;">
+    <div class="code-header" style="display: flex; justify-content: space-between; background: #1e293b; padding: 8px 16px; border-radius: 8px 8px 0 0; font-family: monospace; font-size: 13px; color: #94a3b8;">
+      <span>PYTHON: test_avro_schema_validation.py</span>
+    </div>
+    <pre style="margin: 0; padding: 16px; background: #0f172a; border-radius: 0 0 8px 8px; overflow-x: auto; color: #e2e8f0; font-family: 'JetBrains Mono', Consolas, monospace; font-size: 13px; line-height: 1.5;"><code>import pytest
+from confluent_kafka.schema_registry import SchemaRegistryClient
+from confluent_kafka.schema_registry.avro import AvroSerializer, AvroDeserializer
+from confluent_kafka.serialization import SerializationContext, MessageField
+
+
+AVRO_SCHEMA_STR = """
+{
+  "type": "record",
+  "name": "UserRegisteredEvent",
+  "namespace": "com.company.events",
+  "fields": [
+    {"name": "user_id", "type": "string"},
+    {"name": "email", "type": "string"},
+    {"name": "is_active", "type": "boolean", "default": true}
+  ]
+}
+"""
+
+
+def test_schema_registry_avro_serialization():
+    schema_registry_conf = {'url': 'http://localhost:8081'}
+    schema_client = SchemaRegistryClient(schema_registry_conf)
+    
+    avro_serializer = AvroSerializer(schema_client, AVRO_SCHEMA_STR)
+    avro_deserializer = AvroDeserializer(schema_client, AVRO_SCHEMA_STR)
+
+    valid_user_event = {
+        "user_id": "usr-12345",
+        "email": "alex.qa@example.com",
+        "is_active": True
+    }
+
+    # Сериализация объекта в бинарный Avro с Schema ID
+    ctx = SerializationContext("users.registered.v1", MessageField.VALUE)
+    binary_data = avro_serializer(valid_user_event, ctx)
+    assert len(binary_data) > 5  # Magic Byte + Schema ID + Avro payload
+
+    # Десериализация и проверка целостности данных
+    deserialized_event = avro_deserializer(binary_data, ctx)
+    assert deserialized_event == valid_user_event
+
+    # Негативный тест: Передача невалидного типа (email = int вместо string)
+    invalid_event = {
+        "user_id": "usr-12345",
+        "email": 123456,  # Type mismatch
+        "is_active": True
+    }
+    with pytest.raises(Exception):
+        avro_serializer(invalid_event, ctx)</code></pre>
+  </div>
+</div>
+
+<!-- SECTION 5 -->
+<div class="article-section">
+  <h2 id="test-matrix-checklist">Часть 5. Сводная матрица тест-кейсов и Чек-лист для QA</h2>
+  <p>Используйте данный чек-лист при планировании тестирования интеграций с Apache Kafka на вашем проекте:</p>
+
+  <div style="overflow-x: auto; margin: 20px 0;">
+    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13.5px;">
+      <thead>
+        <tr style="background: rgba(255, 255, 255, 0.05); border-bottom: 2px solid var(--border-color);">
+          <th style="padding: 12px; font-weight: 600;">Область</th>
+          <th style="padding: 12px; font-weight: 600;">Тест-кейс / Проверка</th>
+          <th style="padding: 12px; font-weight: 600;">Риск при отсутствии теста</th>
+          <th style="padding: 12px; font-weight: 600;">Тип теста</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Producer</strong></td>
+          <td style="padding: 12px;">Проверка ключа партиционирования (Message Key)</td>
+          <td style="padding: 12px; color: #f43f5e;">Нарушение строгого порядка обработки связанных событий</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">AQA / Unit</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Producer</strong></td>
+          <td style="padding: 12px;">Наличие <code>x-correlation-id</code> и OpenTelemetry headers</td>
+          <td style="padding: 12px; color: #f59e0b;">Невозможность отследить сквозную транзакцию в логах</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">AQA / E2E</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Producer</strong></td>
+          <td style="padding: 12px;">Transactional Outbox: откат БД ➡️ сообщение не уходит</td>
+          <td style="padding: 12px; color: #f43f5e;">Фантомные события о несозданных заказах в системе</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">AQA Integration</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Consumer</strong></td>
+          <td style="padding: 12px;"><strong>Идемпотентность:</strong> дубликат сообщения не создает дублей</td>
+          <td style="padding: 12px; color: #f43f5e;">Двойное списание денег / повторные заказы пользователей</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">AQA Critical</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Consumer</strong></td>
+          <td style="padding: 12px;">Обработка Poison Pill ➡️ перекладывание в DLQ</td>
+          <td style="padding: 12px; color: #f43f5e;">Зависание консьюмера в бесконечном цикле падений (CrashLoop)</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">AQA Negative</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Consumer</strong></td>
+          <td style="padding: 12px;">Ручной коммит офсета только после успешного сохранения в БД</td>
+          <td style="padding: 12px; color: #f43f5e;">Безвозвратная потеря сообщений при падении сервиса</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">AQA Integration</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Schema</strong></td>
+          <td style="padding: 12px;">Проверка Schema Compatibility (Backward / Forward)</td>
+          <td style="padding: 12px; color: #f43f5e;">Сломанный прод при деплое новой версии микросервиса</td>
+          <td style="padding: 12px;"><code style="color: #6366f1;">CI/CD Contract</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Resilience</strong></td>
+          <td style="padding: 12px;">Rebalance при скейлинге подов / Failover лидера брокера</td>
+          <td style="padding: 12px; color: #f59e0b;">Задержка обработки данных (Spike in Consumer Lag)</td>
+          <td style="padding: 12px;"><code style="color: #f59e0b;">Chaos / Perf</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div style="background: linear-gradient(135deg, rgba(99, 102, 241, 0.15), rgba(6, 182, 212, 0.15)); border: 1px solid var(--border-glow); border-radius: 12px; padding: 24px; margin-top: 30px;">
+    <h3 style="margin-top: 0; color: #f8fafc;">🚀 Резюме и заключение</h3>
+    <p style="font-size: 14.5px; color: var(--text-secondary); line-height: 1.8;">
+      Тестирование Apache Kafka требует глубокого понимания физики распределенных брокеров. Переход от «слепых» задержек <code>sleep()</code> к умному поллингу по <code>correlation_id</code>, обязательное тестирование <strong>идемпотентности</strong> и негативных сценариев с <strong>Dead Letter Queue</strong> превращает хрупкие автотесты в мощный и надежный щит качества для микросервисной архитектуры enterprise-уровня.
+    </p>
+  </div>
+</div>
