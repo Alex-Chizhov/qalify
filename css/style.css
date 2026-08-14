@@ -99,7 +99,8 @@ body::after {
   max-width: 1240px;
   width: 100%;
   margin: 0 auto;
-  padding: 0 24px;
+  padding-left: 24px;
+  padding-right: 24px;
 }
 
 /* Header (Clean, menu removed as requested) */
@@ -1410,7 +1411,27 @@ body::after {
 
 @media (max-width: 600px) {
   .container {
-    padding: 0 14px;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .header {
+    padding: 12px 0;
+  }
+
+  .main-layout {
+    padding-top: 24px;
+    padding-bottom: 60px;
+  }
+
+  .courses-catalog-view {
+    padding-top: 24px;
+    padding-bottom: 60px;
+  }
+
+  .course-player-view {
+    padding-top: 20px;
+    padding-bottom: 60px;
   }
 
   .brand-title {
