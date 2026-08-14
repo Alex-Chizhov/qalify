@@ -1,0 +1,163 @@
+<h1>⚡ Шпаргалка по Apache Kafka (Cheat Sheet)</h1>
+<p>Краткий справочник самых нужных команд и настроек для повседневной работы.</p>
+<hr>
+<h2>🐳 Docker &amp; Лаборатория</h2>
+<pre><code class="language-bash"># Запуск Kafka + AKHQ
+docker compose up -d
+
+# Проверка статуса
+docker compose ps
+
+# Остановка контейнеров
+docker compose down
+
+# Вход в терминал брокера
+docker exec -it kafka-broker bash
+</code></pre>
+<hr>
+<h2>🛠️ Управление Топиками (<code>kafka-topics.sh</code>)</h2>
+<pre><code class="language-bash"># Список топиков
+docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+
+# Создать топик (3 партиции, RF=1)
+docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
+  --create --topic my-topic --partitions 3 --replication-factor 1
+
+# Детальная информация (партиции, лидеры, ISR)
+docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
+  --describe --topic my-topic
+
+# Увеличить число партиций
+docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
+  --alter --topic my-topic --partitions 6
+
+# Удалить топик
+docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
+  --delete --topic my-topic
+</code></pre>
+<hr>
+<h2>📤 Отправка сообщений (<code>kafka-console-producer.sh</code>)</h2>
+<pre><code class="language-bash"># Простая отправка
+docker exec -it kafka-broker /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server localhost:9092 --topic my-topic
+
+# Отправка сообщений с ключами (key:value)
+docker exec -it kafka-broker /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server localhost:9092 --topic my-topic \
+  --property parse.key=true --property key.separator=:
+</code></pre>
+<hr>
+<h2>📥 Чтение сообщений (<code>kafka-console-consumer.sh</code>)</h2>
+<pre><code class="language-bash"># Читать новые сообщения
+docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic my-topic
+
+# Читать всю историю с самого начала
+docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic my-topic --from-beginning
+
+# Читать в составе консьюмер-группы с выводом ключа и партиции
+docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic my-topic --group my-group \
+  --property print.key=true --property print.value=true --property print.partition=true
+</code></pre>
+<hr>
+<h2>👥 Консьюмер-группы и Оффсеты (<code>kafka-consumer-groups.sh</code>)</h2>
+<pre><code class="language-bash"># Список всех групп
+docker exec -it kafka-broker /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 --list
+
+# Просмотр отставания (LAG) и текущих оффсетов группы
+docker exec -it kafka-broker /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 --describe --group my-group
+
+# Сброс оффсета в самое начало (перечитать всё)
+docker exec -it kafka-broker /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 --group my-group \
+  --reset-offsets --to-earliest --topic my-topic --execute
+
+# Отмотка оффсета назад на 10 сообщений
+docker exec -it kafka-broker /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 --group my-group \
+  --reset-offsets --shift-by -10 --topic my-topic --execute
+</code></pre>
+<hr>
+<h2>🔬 Инспекция сегментов на диске</h2>
+<pre><code class="language-bash"># Дамп содержимого сегмента .log
+docker exec -it kafka-broker /opt/kafka/bin/kafka-run-class.sh kafka.tools.DumpLogSegments \
+  --files /tmp/kraft-combined-logs/my-topic-0/00000000000000000000.log \
+  --print-data-log
+</code></pre>
+<hr>
+<h2>🐍 Основные настройки клиента (Python / <code>confluent-kafka</code>)</h2>
+<h3>Producer Config:</h3>
+<table>
+<thead>
+<tr>
+<th align="left">Параметр</th>
+<th align="left">Значение по умолчанию</th>
+<th align="left">Рекомендация для продакшена</th>
+<th align="left">Описание</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><code>acks</code></td>
+<td align="left"><code>1</code></td>
+<td align="left"><code>&#39;all&#39;</code></td>
+<td align="left">Подтверждение от Лидера + всех реплик ISR</td>
+</tr>
+<tr>
+<td align="left"><code>enable.idempotence</code></td>
+<td align="left"><code>false</code> (в старых)</td>
+<td align="left"><code>True</code></td>
+<td align="left">Защита от дубликатов при сетевых повторах</td>
+</tr>
+<tr>
+<td align="left"><code>compression.type</code></td>
+<td align="left"><code>&#39;none&#39;</code></td>
+<td align="left"><code>&#39;lz4&#39;</code> или <code>&#39;snappy&#39;</code></td>
+<td align="left">Быстрое сжатие батчей</td>
+</tr>
+<tr>
+<td align="left"><code>linger.ms</code></td>
+<td align="left"><code>0</code></td>
+<td align="left"><code>10</code> – <code>50</code></td>
+<td align="left">Ожидание пачки для батчинга ( throughput)</td>
+</tr>
+<tr>
+<td align="left"><code>batch.size</code></td>
+<td align="left"><code>16384</code> (16 КБ)</td>
+<td align="left"><code>32768</code> – <code>65536</code></td>
+<td align="left">Максимальный размер батча</td>
+</tr>
+</tbody></table>
+<h3>Consumer Config:</h3>
+<table>
+<thead>
+<tr>
+<th align="left">Параметр</th>
+<th align="left">Значение</th>
+<th align="left">Описание</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><code>group.id</code></td>
+<td align="left">Обязателен</td>
+<td align="left">Имя консьюмер-группы</td>
+</tr>
+<tr>
+<td align="left"><code>auto.offset.reset</code></td>
+<td align="left"><code>&#39;earliest&#39;</code></td>
+<td align="left">Если оффсета нет — читать с самого начала топика</td>
+</tr>
+<tr>
+<td align="left"><code>enable.auto.commit</code></td>
+<td align="left"><code>False</code></td>
+<td align="left">Ручной коммит для предотвращения потери данных</td>
+</tr>
+<tr>
+<td align="left"><code>max.poll.interval.ms</code></td>
+<td align="left"><code>300000</code> (5 мин)</td>
+<td align="left">Макс. время между вызовами <code>poll()</code> до ребалансировки</td>
+</tr>
+</tbody></table>

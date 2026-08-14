@@ -1,0 +1,321 @@
+<h1>Модуль 4: Практика в терминале (Kafka CLI от А до Я)</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Освоить консольные утилиты Kafka CLI. Вы научитесь создавать и конфигурировать топики, отправлять одиночные и пакетные сообщения с ключами и без, запускать группы консьюмеров, наблюдать за ребалансировкой в реальном времени и управлять оффсетами (перемотка и просмотр Lag).</p>
+</blockquote>
+<hr>
+<h2>1. Как запускать CLI команды</h2>
+<p>Все консольные утилиты Kafka уже установлены внутри нашего контейнера <code>kafka-broker</code>.
+Для выполнения любой команды мы используем:</p>
+<pre><code class="language-bash">docker exec -it kafka-broker &lt;имя_утилиты&gt; --bootstrap-server localhost:9092 [параметры]
+</code></pre>
+<blockquote>
+<p>💡 <strong>Лайфхак:</strong> Вы можете один раз войти внутрь контейнера в интерактивный шелл и выполнять команды без приставки <code>docker exec</code>:</p>
+<pre><code class="language-bash">docker exec -it kafka-broker bash
+# Теперь вы внутри контейнера в папке /opt/kafka/bin!
+</code></pre>
+</blockquote>
+<hr>
+<h2>2. Управление топиками (<code>kafka-topics.sh</code>)</h2>
+<h3>1. Создание топика</h3>
+<p>Создадим топик <code>my-first-topic</code> с 3 партициями и фактором репликации 1:</p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 \
+  --create \
+  --topic my-first-topic \
+  --partitions 3 \
+  --replication-factor 1
+</code></pre>
+<p><em>Вывод:</em> <code>Created topic my-first-topic.</code></p>
+<h3>2. Список всех топиков</h3>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 \
+  --list
+</code></pre>
+<h3>3. Детальная информация о топике (<code>--describe</code>)</h3>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 \
+  --describe \
+  --topic my-first-topic
+</code></pre>
+<p><em>Пример вывода:</em></p>
+<pre><code class="language-text">Topic: my-first-topic   TopicId: X9zKq1...  PartitionCount: 3   ReplicationFactor: 1    Configs: 
+    Topic: my-first-topic   Partition: 0    Leader: 1   Replicas: 1 Isr: 1
+    Topic: my-first-topic   Partition: 1    Leader: 1   Replicas: 1 Isr: 1
+    Topic: my-first-topic   Partition: 2    Leader: 1   Replicas: 1 Isr: 1
+</code></pre>
+<p><em>Здесь мы видим: 3 партиции (0, 1, 2), брокер 1 является Лидером для всех трёх.</em></p>
+<h3>4. Увеличение числа партиций</h3>
+<blockquote>
+<p>⚠️ <strong>Важно:</strong> В Kafka можно <strong>увеличивать</strong> количество партиций, но <strong>нельзя уменьшать</strong> (так как это привело бы к удалению данных).</p>
+</blockquote>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 \
+  --alter \
+  --topic my-first-topic \
+  --partitions 5
+</code></pre>
+<h3>5. Удаление топика</h3>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 \
+  --delete \
+  --topic my-first-topic
+</code></pre>
+<hr>
+<h2>3. Отправка сообщений (<code>kafka-console-producer.sh</code>)</h2>
+<h3>1. Отправка простых сообщений (без ключа)</h3>
+<p>Запустите продюсер в интерактивном режиме:</p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic my-first-topic
+</code></pre>
+<p>После запуска появится приглашение ввода <code>&gt;</code>. Вводите строки по очереди и нажимайте <code>Enter</code>:</p>
+<pre><code class="language-text">&gt;Привет, Kafka!
+&gt;Второе тестовое сообщение
+&gt;Kafka работает очень быстро
+</code></pre>
+<p>Для выхода нажмите <code>Ctrl + C</code>.</p>
+<hr>
+<h3>2. Отправка сообщений с Ключом (Key-Value)</h3>
+<p>Для разделения ключа и значения передадим флаги <code>parse.key=true</code> и <code>key.separator=:</code>:</p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic my-first-topic \
+  --property parse.key=true \
+  --property key.separator=:
+</code></pre>
+<p>Теперь вводите данные в формате <code>Ключ:Значение</code>:</p>
+<pre><code class="language-text">&gt;user_101:Заказ создан
+&gt;user_102:Оплата получена
+&gt;user_101:Заказ отправлен
+&gt;user_103:Регистрация аккаунта
+&gt;user_101:Заказ доставлен
+</code></pre>
+<p><em>Заметьте: все сообщения с ключом <code>user_101</code> попадут строго в одну и ту же партицию!</em></p>
+<hr>
+<h2>4. Чтение сообщений (<code>kafka-console-consumer.sh</code>)</h2>
+<h3>1. Чтение новых сообщений (Live stream)</h3>
+<p>Откройте новый терминал и запустите консьюмер:</p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic my-first-topic
+</code></pre>
+<p><em>Консьюмер слушает новые сообщения. Если вы сейчас в другом окне отправите сообщение через продюсер, оно тут же отобразится здесь.</em></p>
+<hr>
+<h3>2. Чтение всех сообщений с самого начала (<code>--from-beginning</code>)</h3>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic my-first-topic \
+  --from-beginning
+</code></pre>
+<hr>
+<h3>3. Форматированный вывод: Ключи, Партиции, Оффсеты и Таймстемпы</h3>
+<p>Чтобы детально видеть метаданные каждого сообщения:</p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic my-first-topic \
+  --from-beginning \
+  --property print.key=true \
+  --property print.value=true \
+  --property print.partition=true \
+  --property print.offset=true \
+  --property print.timestamp=true
+</code></pre>
+<p><em>Пример вывода:</em></p>
+<pre><code class="language-text">CreateTime:1718012345678  Partition:1  Offset:0  user_101  Заказ создан
+CreateTime:1718012345689  Partition:2  Offset:0  user_102  Оплата получена
+CreateTime:1718012345695  Partition:1  Offset:1  user_101  Заказ отправлен
+</code></pre>
+<hr>
+<h2>5. Лабораторный эксперимент: «Битва Консьюмеров» (Масштабирование группы)</h2>
+<p>Давайте вживую увидим, как Kafka автоматически распределяет партиции между консьюмерами в одной группе.</p>
+<h3>Шаг 1: Создадим тестовый топик с 3 партициями</h3>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 \
+  --create \
+  --topic battle-topic \
+  --partitions 3 \
+  --replication-factor 1
+</code></pre>
+<h3>Шаг 2: Откройте 3 окна терминала</h3>
+<p>В каждом окне запустите консьюмер, указав <strong>одно и то же имя группы</strong> <code>--group battle-group</code>:</p>
+<ul>
+<li><p><strong>Терминал 1:</strong></p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic battle-topic \
+  --group battle-group \
+  --property print.partition=true \
+  --property print.value=true
+</code></pre>
+</li>
+<li><p><strong>Терминал 2:</strong></p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic battle-topic \
+  --group battle-group \
+  --property print.partition=true \
+  --property print.value=true
+</code></pre>
+</li>
+<li><p><strong>Терминал 3:</strong></p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic battle-topic \
+  --group battle-group \
+  --property print.partition=true \
+  --property print.value=true
+</code></pre>
+</li>
+</ul>
+<h3>Шаг 3: В 4-м терминале отправьте 6 сообщений с ключами:</h3>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic battle-topic \
+  --property parse.key=true \
+  --property key.separator=:
+</code></pre>
+<p>Вводите:</p>
+<pre><code class="language-text">&gt;k1:Сообщение 1
+&gt;k2:Сообщение 2
+&gt;k3:Сообщение 3
+&gt;k4:Сообщение 4
+&gt;k5:Сообщение 5
+&gt;k6:Сообщение 6
+</code></pre>
+<h3>🎯 Результат:</h3>
+<p>Вы увидите, как сообщения <strong>мгновенно распределились между 3 терминалами</strong>:</p>
+<ul>
+<li>Терминал 1 получил сообщения только из Partition 0.</li>
+<li>Терминал 2 получил сообщения только из Partition 1.</li>
+<li>Терминал 3 получил сообщения только из Partition 2.</li>
+</ul>
+<blockquote>
+<p>Попробуйте нажать <code>Ctrl+C</code> в одном из терминалов (симуляция падения сервиса). Kafka моментально выполнит <strong>Rebalance</strong>, и оставшиеся 2 терминала перехватят партицию упавшего консьюмера!</p>
+</blockquote>
+<hr>
+<h2>6. Управление группами и перемотка оффсетов (<code>kafka-consumer-groups.sh</code>)</h2>
+<h3>1. Просмотр активных групп и Consumer Lag</h3>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 \
+  --describe \
+  --group battle-group
+</code></pre>
+<p><em>Пример вывода:</em></p>
+<pre><code class="language-text">GROUP           TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID     HOST            CLIENT-ID
+battle-group    battle-topic    0          2               2               0               consumer-1-...  /172.18.0.1     console-consumer
+battle-group    battle-topic    1          2               2               0               consumer-2-...  /172.18.0.1     console-consumer
+battle-group    battle-topic    2          2               2               0               consumer-3-...  /172.18.0.1     console-consumer
+</code></pre>
+<p><em>Столбец <code>LAG: 0</code> означает, что группа прочитала все доступные сообщения без отставания.</em></p>
+<hr>
+<h3>2. Сброс и перемотка оффсетов (Offset Reset)</h3>
+<p>Представьте, что в консьюмере был баг, и вам нужно <strong>перечитать все данные с самого начала</strong>:</p>
+<blockquote>
+<p>⚠️ Чтобы сбросить оффсет, все консьюмеры этой группы должны быть остановлены (<code>Ctrl+C</code> во всех окнах консьюмеров)!</p>
+</blockquote>
+<p><strong>Шаг 1 (Dry Run - предварительный просмотр без изменений):</strong></p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 \
+  --group battle-group \
+  --reset-offsets \
+  --to-earliest \
+  --topic battle-topic \
+  --dry-run
+</code></pre>
+<p><strong>Шаг 2 (Применение сброса <code>--execute</code>):</strong></p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 \
+  --group battle-group \
+  --reset-offsets \
+  --to-earliest \
+  --topic battle-topic \
+  --execute
+</code></pre>
+<p>Теперь запустите консьюмер группы снова:</p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic battle-topic \
+  --group battle-group
+</code></pre>
+<p>🎉 <strong>Консьюмер заново вычитает все 6 сообщений из топика!</strong></p>
+<p>Другие полезные варианты сброса:</p>
+<ul>
+<li><code>--shift-by -5</code> — отмотать назад на 5 сообщений.</li>
+<li><code>--to-offset 100</code> — перейти на конкретный оффсет.</li>
+<li><code>--to-datetime 2026-08-14T00:00:00.000</code> — отмотать на конкретное время.</li>
+</ul>
+<hr>
+<h2>❓ Практическое задание для закрепления</h2>
+<ol>
+<li>Создайте топик <code>alerts</code> с 2 партициями.</li>
+<li>Отправьте 5 сообщений с ключом <code>CRITICAL</code> и 5 сообщений с ключом <code>INFO</code>.</li>
+<li>Запустите консьюмер в группе <code>alert-monitor</code> и убедитесь, что все сообщения получены.</li>
+<li>Проверьте <code>LAG</code> через <code>kafka-consumer-groups.sh</code>.</li>
+<li>Сбросьте оффсет на <code>--shift-by -3</code> и перечитайте последние 3 сообщения.</li>
+</ol>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть готовые команды решения</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <pre><code class="language-bash"># 1. Создание топика alerts с 2 партициями
+docker exec -it kafka-broker /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 --create --topic alerts --partitions 2 --replication-factor 1
+
+# 2. Отправка сообщений с ключами (разделитель :)
+docker exec -it kafka-broker /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server localhost:9092 --topic alerts \
+  --property parse.key=true --property key.separator=:
+
+# Введите строки:
+# CRITICAL:Disk full 99%
+# CRITICAL:Database CPU 100%
+# CRITICAL:Out of Memory error
+# CRITICAL:Network partition detected
+# CRITICAL:Payment gateway timeout
+# INFO:User 101 logged in
+# INFO:Report generated
+# INFO:Cache cleared
+# INFO:Daily backup completed
+# INFO:Healthcheck OK
+# (Нажмите Ctrl+C для выхода)
+
+# 3. Вычитка консьюмером группы alert-monitor
+docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic alerts \
+  --group alert-monitor --from-beginning \
+  --property print.key=true --property print.value=true
+
+# 4. Проверка состояния группы и лага
+docker exec -it kafka-broker /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 --describe --group alert-monitor
+
+# 5. Сброс оффсета назад на 3 сообщения и перечитка
+docker exec -it kafka-broker /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 --group alert-monitor \
+  --reset-offsets --shift-by -3 --topic alerts --execute
+
+# Запуск консьюмера снова для повторной обработки 3 сообщений:
+docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic alerts --group alert-monitor \
+  --property print.key=true --property print.value=true
+</code></pre>
+      </div>
+    </div>
+  </div>
+</div><hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/kafka/05_storage_batches_headers">Модулю 5: Хранение данных, батчинг и заголовки (Deep Dive)</a>, где мы заглянем под капот файловой системы Kafka, разберем сегменты, батчинг и хедеры!</p>

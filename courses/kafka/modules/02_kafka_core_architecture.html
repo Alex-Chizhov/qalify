@@ -1,0 +1,251 @@
+<h1>Модуль 2: Фундаментальная архитектура Apache Kafka</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Изучить внутреннее устройство Kafka: как организованы топики и партиции, из чего состоит сообщение, как работают продюсеры и консьюмер-группы, как обеспечивается репликация и отказоустойчивость.</p>
+</blockquote>
+<hr>
+<h2>1. Базовые строительные блоки: Брокер и Кластер</h2>
+<ul>
+<li><strong>Брокер (Broker):</strong> Это один запущенный инстанс (сервер) Apache Kafka. Он принимает сообщения от продюсеров, сохраняет их на диск и отдаёт консьюмерам.</li>
+<li><strong>Кластер (Cluster):</strong> Несколько брокеров, объединенных в единую распределенную систему. Кластер может масштабироваться до сотен серверов.</li>
+<li><strong>Контроллер (Controller) и KRaft:</strong><ul>
+<li>В старых версиях Kafka (до версии 2.8/3.3) для координации кластера требовался отдельный сервис — <strong>Apache ZooKeeper</strong>.</li>
+<li>В современной Kafka используется протокол консенсуса <strong>KRaft (Kafka Raft)</strong>. Теперь Kafka сама управляет своими метаданными через внутренний кворум брокеров-контроллеров без необходимости поднимать ZooKeeper.</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2>2. Топики (Topics) и Партиции (Partitions)</h2>
+<p><strong>Топик (Topic)</strong> — это именованная категория (или поток данных), в которую отправляются сообщения. Например: <code>orders</code>, <code>user-signups</code>, <code>payment-events</code>.</p>
+<p>Топик внутри делится на одну или несколько <strong>Партиций (Partitions)</strong>.</p>
+<p><img src="courses/kafka/assets/topic_partitions_anatomy.jpg" alt="Topic Architecture and Partitions"></p>
+<h3>Зачем топик делят на партиции?</h3>
+<ol>
+<li><strong>Горизонтальное масштабирование (Параллелизм):</strong> Каждая партиция может физически храниться на отдельном брокере кластера. Если топик разбит на 6 партиций на 3 брокерах, нагрузка по записи и чтению равномерно делится между 3 серверами.</li>
+<li><strong>Гарантия порядка (Ordering):</strong> <blockquote>
+<p>⚠️ <strong>КРИТИЧЕСКИ ВАЖНОЕ ПРАВИЛО KAFKA:</strong>
+Строгий порядок сообщений гарантируется <strong>ТОЛЬКО внутри одной партиции</strong>, но НЕ гарантируется между разными партициями одного топика!</p>
+</blockquote>
+</li>
+</ol>
+<h3>Оффсет (Offset)</h3>
+<p>Внутри партиции каждому новому сообщению присваивается строго последовательный порядковый номер — <strong>Оффсет (Offset)</strong> (0, 1, 2, 3, ...).</p>
+<ul>
+<li>Оффсет неизменяем (immutable).</li>
+<li>Новые сообщения всегда дописываются строго в конец (Append-Only).</li>
+</ul>
+<hr>
+<h2>3. Анатомия сообщения в Kafka (Record Anatomy)</h2>
+<p>Каждое сообщение (Record), отправляемое в Kafka, состоит из 5 ключевых элементов:</p>
+<table>
+<thead>
+<tr>
+<th align="left">Поле</th>
+<th align="left">Тип данных</th>
+<th align="left">Назначение</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>Key (Ключ)</strong></td>
+<td align="left">Массив байт (строка, UUID, число)</td>
+<td align="left">Необязателен. Используется для <strong>маршрутизации</strong> в конкретную партицию.</td>
+</tr>
+<tr>
+<td align="left"><strong>Value (Значение)</strong></td>
+<td align="left">Массив байт (JSON, Avro, Protobuf, текст)</td>
+<td align="left">Само тело полезной нагрузки (Payload).</td>
+</tr>
+<tr>
+<td align="left"><strong>Offset (Оффсет)</strong></td>
+<td align="left">64-битное целое (Long)</td>
+<td align="left">Уникальный порядковый номер сообщения внутри партиции. Присваивается брокером.</td>
+</tr>
+<tr>
+<td align="left"><strong>Timestamp (Время)</strong></td>
+<td align="left">Unix Timestamp (мс)</td>
+<td align="left">Время создания сообщения (CreateTime) или время записи брокером (LogAppendTime).</td>
+</tr>
+<tr>
+<td align="left"><strong>Headers (Заголовки)</strong></td>
+<td align="left">Key-Value пары</td>
+<td align="left">Метаданные (например, <code>trace-id</code> для OpenTelemetry, <code>version</code>, <code>source-app</code>).</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>4. Продьюсер (Producer) и Маршрутизация по ключу</h2>
+<p>Продьюсер — это приложение, которое создает и отправляет сообщения в топик.</p>
+<pre><code class="language-mermaid">graph LR
+    Producer[Продьюсер] --&gt;|Ключ: user_101| Partitioner{Партиционер}
+    Partitioner --&gt;|hash % 3 = 0| P0[(Partition 0)]
+    Partitioner --&gt;|hash % 3 = 1| P1[(Partition 1)]
+    Partitioner --&gt;|hash % 3 = 2| P2[(Partition 2)]
+</code></pre>
+<h3>Как выбирается партиция для записи?</h3>
+<ol>
+<li><strong>Если Ключ указан (<code>key != null</code>):</strong><ul>
+<li>Kafka вычисляет хеш ключа (алгоритм <code>MurmurHash2</code>) и берет остаток от деления на количество партиций:
+$$\text{Partition} = \text{murmur2}(\text{key}) \pmod{\text{Total Partitions}}$$</li>
+<li>Все сообщения с одинаковым ключом (например, ID одного пользователя или ID одного заказа) <strong>всегда попадут в одну и ту же партицию</strong> и будут обработаны строго по порядку!</li>
+</ul>
+</li>
+<li><strong>Если Ключ НЕ указан (<code>key == null</code>):</strong><ul>
+<li>В ранних версиях: Round-Robin (по кругу).</li>
+<li>В современных версиях: <strong>Sticky Partitioner</strong> (продюсер заполняет пачку сообщений в одну партицию для эффективного батчинга, затем переключается на следующую).</li>
+</ul>
+</li>
+</ol>
+<h3>Подтверждения доставки (<code>acks</code>)</h3>
+<p>Продьюсер может настроить уровень надежности отправки через параметр <code>acks</code>:</p>
+<ul>
+<li><code>acks=0</code>: Продьюсер отправил сообщение по сети и не ждёт подтверждения от брокера (максимальная скорость, возможна потеря данных при сбое сети).</li>
+<li><code>acks=1</code> <em>(по умолчанию)</em>: Продьюсер ждёт, пока сообщение запишет <strong>Лидер</strong> партиции (баланс надежности и скорости).</li>
+<li><code>acks=all</code> (или <code>-1</code>): Продьюсер ждёт, пока сообщение запишет Лидер и подтвердят все синхронные реплики (ISR). Максимальная надежность!</li>
+</ul>
+<hr>
+<h2>5. Консьюмеры и Консьюмер-группы (Consumer Groups)</h2>
+<p><strong>Консьюмер (Consumer)</strong> — сервис, который подключается к Kafka и вычитывает сообщения из партиций.</p>
+<p><strong>Консьюмер-группа (Consumer Group)</strong> — это объединение нескольких процессов одного сервиса для совместного параллельного чтения данных из топика под общим идентификатором (<code>group.id</code>).</p>
+<p><img src="courses/kafka/assets/consumer_group_rebalance.jpg" alt="Consumer Group Rebalancing"></p>
+<h3>Золотое правило масштабирования консьюмеров:</h3>
+<blockquote>
+<p><strong>Одна партиция внутри одной консьюмер-группы в один момент времени читается РОВНО ОДНИМ консьюмером.</strong></p>
+</blockquote>
+<ul>
+<li>Если у вас топик из 4 партиций и 2 консьюмера в группе: каждый консьюмер будет читать по 2 партиции.</li>
+<li>Если вы запустите 4 консьюмера: каждый консьюмер возьмет ровно по 1 партиции (максимальный параллелизм).</li>
+<li>Если вы запустите 5 консьюмеров на 4 партиции: 5-й консьюмер будет просто <strong>простаивать (IDLE)</strong> и ждать, если кто-то из 4 упадет.</li>
+</ul>
+<h3>Ребалансировка (Rebalance)</h3>
+<p>Когда в группу добавляется новый консьюмер или существующий падает (crash/restart), происходит процесс <strong>ребалансировки</strong>: брокер перераспределяет партиции между оставшимися живыми участниками группы.</p>
+<h3>Коммит оффсета (Offset Commit) и Consumer Lag</h3>
+<p>Консьюмер сохраняет прогресс прочитанных сообщений в специальный системный топик <code>__consumer_offsets</code>.</p>
+<ul>
+<li><strong>Current Offset:</strong> Последний прочитанный и подтвержденный консьюмером оффсет.</li>
+<li><strong>Log End Offset (LEO):</strong> Последний оффсет, записанный в партицию продюсером.</li>
+<li><strong>Consumer Lag (Лаг консьюмера):</strong> 
+$$\text{Lag} = \text{LEO} - \text{Current Offset}$$
+Показывает, на сколько сообщений консьюмер отстаёт от продюсера. Если лаг растёт — значит, сервис не справляется с нагрузкой!</li>
+</ul>
+<hr>
+<h2>6. Репликация и Отказоустойчивость</h2>
+<p>Kafka гарантирует сохранность данных при выходе из строя отдельных физических серверов с помощью <strong>Фактора Репликации (Replication Factor, RF)</strong>.</p>
+<p>Если топик создан с <code>replication-factor = 3</code>, это означает, что каждая партиция имеет 3 физические копии на разных брокерах.</p>
+<p><img src="courses/kafka/assets/kafka_replication_isr.jpg" alt="Kafka Replication and ISR"></p>
+<h3>Лидер и Фолловеры (Leader &amp; Followers)</h3>
+<ul>
+<li><strong>Лидер-реплика (Leader):</strong> Ровно одна копия партиции назначается лидером. Все продюсеры пишут в лидера, и все консьюмеры (по умолчанию) читают с лидера.</li>
+<li><strong>Фолловеры (Followers):</strong> Остальные копии пассивно подтягивают данные у лидера, дублируя лог.</li>
+<li><strong>ISR (In-Sync Replicas):</strong> Список реплик, которые не отстают от лидера и находятся в полностью синхронизированном состоянии.</li>
+<li><strong><code>min.insync.replicas</code>:</strong> Минимальное число живых реплик в ISR, необходимое для успешной записи при <code>acks=all</code>. Например, при <code>RF=3</code> и <code>min.insync.replicas=2</code> кластер выдержит падение 1 любого брокера без остановки записи.</li>
+</ul>
+<hr>
+<h2>7. Семантики доставки (Delivery Semantics)</h2>
+<ol>
+<li><strong>At-most-once (Не более одного раза):</strong><ul>
+<li>Консьюмер сначала коммитит оффсет, а потом выполняет бизнес-логику.</li>
+<li>Если сервис упал во время обработки — сообщение теряется. Дубликатов не бывает.</li>
+</ul>
+</li>
+<li><strong>At-least-once (Хотя бы один раз) — <em>стандарт в 95% систем</em>:</strong><ul>
+<li>Консьюмер сначала выполняет обработку, а потом коммитит оффсет.</li>
+<li>При сбое сервис перечитает сообщение заново. Потери нет, но возможны дубликаты (требуется идемпотентная обработка на стороне консьюмера).</li>
+</ul>
+</li>
+<li><strong>Exactly-once (Ровно один раз - EOS):</strong><ul>
+<li>Достигается транзакционным API Kafka (<code>Transactional Producer</code> + <code>read_committed</code>).</li>
+<li>Используется в финансовом секторе и системах потоковой обработки (Kafka Streams, Flink).</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li><p><strong>У вас есть топик <code>clicks</code> с 6 партициями. В консьюмер-группе работают 3 процесса сервиса. Сколько партиций обрабатывает каждый процесс? Что произойдет, если запустить еще 5 процессов в эту же группу?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <ul>
+<li>При 3 процессах на 6 партиций: каждый процесс получает ровно по <strong>2 партиции</strong> ($6 / 3 = 2$).</li>
+<li>Если добавить еще 5 процессов (всего станет 8): 6 процессов возьмут по 1 партиции, а <strong>2 оставшихся процесса будут простаивать (IDLE)</strong>, так как максимальный параллелизм консьюмер-группы ограничен количеством партиций в топике.
+      </div>
+    </div>
+  </div>
+</div></li>
+</ul>
+</li>
+<li><p><strong>Почему при <code>key != null</code> сообщения с одним и тем же ключом всегда попадают в одну и ту же партицию?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Потому что партиционер вычисляет детерминированный хеш от ключа:
+$$\text{Partition} = \text{murmur2}(\text{key}) \pmod{\text{Total Partitions}}$$
+Для одной и той же строки ключа (например, <code>user_101</code>) хеш всегда одинаков, поэтому при неизменном числе партиций сообщение всегда попадает в ту же партицию. Это обеспечивает <strong>строгий порядок обработки событий</strong> для каждого пользователя/заказа.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+<li><p><strong>В чем разница между <code>acks=1</code> и <code>acks=all</code>? В каком случае при <code>acks=1</code> возможна потеря подтвержденного сообщения?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <ul>
+<li><strong><code>acks=1</code>:</strong> Продьюсер получает подтверждение сразу, как только Лидер записал сообщение на свой диск, не дожидаясь репликации на фолловеры.</li>
+<li><strong><code>acks=all</code>:</strong> Продьюсер ждет, пока Лидер и все синхронизированные реплики (ISR) запишут сообщение.</li>
+<li><strong>Сценарий потери при <code>acks=1</code>:</strong> Лидер записал сообщение $\to$ отправил ACK продюсеру $\to$ и в следующую миллисекунду сервер с Лидером сгорел/обесточился до того, как фолловеры успели реплицировать данные. Новый Лидер избирается из фолловеров, но этого сообщения у него нет — данные потеряны.
+      </div>
+    </div>
+  </div>
+</div></li>
+</ul>
+</li>
+</ol>
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/kafka/03_lab_setup">Модулю 3: Разворачивание лаборатории (Docker + AKHQ)</a>, где мы поднимем кластер Kafka и Web UI на своем компьютере!</p>

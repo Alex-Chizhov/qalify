@@ -1,0 +1,17 @@
+[
+  {
+    "id": 1,
+    "slug": "kafka",
+    "title": "Apache Kafka: От Новичка до Проектирования Систем",
+    "description": "Полный интерактивный курс по Apache Kafka с практикой: архитектура распределенных логов, партиционирование, работа в CLI, консьюмер-группы, репликация, разработка Producer/Consumer на Python и микросервисный конвейер.",
+    "image": "assets/images/courses/kafka-course-cover.png",
+    "badge": "Новый курс",
+    "level": "С нуля до Pro",
+    "duration": "~6-8 часов",
+    "modulesCount": 7,
+    "hasLabs": true,
+    "hasInteractiveQuiz": true,
+    "tags": ["Apache Kafka", "Python", "Docker", "Event-Driven", "Микросервисы", "PyTest"],
+    "firstModuleSlug": "01_intro_and_concepts"
+  }
+]

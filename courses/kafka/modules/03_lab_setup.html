@@ -1,0 +1,151 @@
+<h1>Модуль 3: Разворачивание лаборатории (Docker + AKHQ)</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Развернуть локальный кластер Apache Kafka 3.7+ в режиме KRaft и современный графический веб-интерфейс <strong>AKHQ</strong> с помощью Docker Compose за 1 минуту.</p>
+</blockquote>
+<hr>
+<h2>1. Архитектура нашей лаборатории</h2>
+<p>Для обучения мы используем официальный образ <strong>Apache Kafka 3.7.0</strong> в режиме <strong>KRaft</strong> (Kafka Raft Metadata Mode). Это значит:</p>
+<ul>
+<li>🚀 <strong>Никакого ZooKeeper:</strong> Кластер стартует мгновенно и потребляет минимум оперативной памяти (менее 500 МБ).</li>
+<li>🖥️ <strong>AKHQ Web UI:</strong> Легковесный и невероятно удобный веб-интерфейс для мониторинга кластера, создания топиков, инспекции сообщений в реальном времени и управления консьюмер-группами.</li>
+<li>🔌 <strong>Двойной слушатель (Dual Listeners):</strong><ul>
+<li><code>localhost:9092</code> — для подключения ваших локальных программ (Python, Go, Java, CLI) с хоста Windows/Mac/Linux.</li>
+<li><code>kafka:29092</code> — для внутреннего взаимодействия между контейнерами внутри Docker-сети (например, AKHQ).</li>
+</ul>
+</li>
+</ul>
+<pre><code class="language-mermaid">graph TD
+    subgraph Host OS (Ваш Компьютер)
+        Browser[Браузер: http://localhost:8080] --&gt;|HTTP| AKHQ
+        ClientApp[Python / CLI Скрипты] --&gt;|PLAINTEXT: 9092| Kafka
+    end
+
+    subgraph Docker Network
+        AKHQ[AKHQ Web UI :8080] --&gt;|INTERNAL: 29092| Kafka[Kafka KRaft Broker :9092, :29092]
+    end
+</code></pre>
+<hr>
+<h2>2. Разбор файла <code>docker-compose.yml</code></h2>
+<p>Файл <code>docker-compose.yml</code> уже находится в корне репозитория курса:</p>
+<pre><code class="language-yaml">version: &#39;3.8&#39;
+
+services:
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: kafka-broker
+    ports:
+      - &quot;9092:9092&quot;
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,INTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+    healthcheck:
+      test: [&quot;CMD-SHELL&quot;, &quot;/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1&quot;]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  akhq:
+    image: tchiotludo/akhq:0.24.0
+    container_name: akhq-ui
+    restart: unless-stopped
+    ports:
+      - &quot;8080:8080&quot;
+    environment:
+      AKHQ_CONFIGURATION: |
+        akhq:
+          connections:
+            docker-kafka:
+              properties:
+                bootstrap.servers: &quot;kafka:29092&quot;
+    depends_on:
+      kafka:
+        condition: service_healthy
+</code></pre>
+<hr>
+<h2>3. Пошаговый запуск лаборатории</h2>
+<h3>Шаг 1: Запуск контейнеров</h3>
+<p>Откройте терминал (PowerShell или Bash) в корневой папке проекта (<code>c:\Users\Alex\Desktop\kafkaкурс</code>) и выполните команду:</p>
+<pre><code class="language-bash">docker compose up -d
+</code></pre>
+<h3>Шаг 2: Проверка статуса контейнеров</h3>
+<p>Убедитесь, что оба контейнера успешно запустились и находятся в статусе <code>Up (healthy)</code>:</p>
+<pre><code class="language-bash">docker compose ps
+</code></pre>
+<p><em>Пример ожидаемого вывода:</em></p>
+<pre><code class="language-text">NAME           IMAGE                   COMMAND                  SERVICE   CREATED          STATUS                    PORTS
+akhq-ui        tchiotludo/akhq:0.24.0  &quot;/app/akhq&quot;              akhq      15 seconds ago   Up 14 seconds             0.0.0.0:8080-&gt;8080/tcp
+kafka-broker   apache/kafka:3.7.0      &quot;/__cacert_entrypoin…&quot;   kafka     15 seconds ago   Up 15 seconds (healthy)   0.0.0.0:9092-&gt;9092/tcp
+</code></pre>
+<h3>Шаг 3: Просмотр логов (при необходимости)</h3>
+<p>Если что-то пошло не так, вы можете посмотреть логи брокера:</p>
+<pre><code class="language-bash">docker compose logs -f kafka
+</code></pre>
+<hr>
+<h2>4. Экскурсия по AKHQ Web UI</h2>
+<p>Откройте в браузере адрес: <strong><a href="http://localhost:8080">http://localhost:8080</a></strong></p>
+<p>В левом меню AKHQ доступны основные разделы:</p>
+<ol>
+<li>📂 <strong>Topics (Топики):</strong> Список всех топиков в кластере, количество партиций, размер на диске, просмотр сообщений и отправка новых сообщений прямо через форму.</li>
+<li>👥 <strong>Consumer Groups (Консьюмер-группы):</strong> Список активных групп, их участники (консьюмеры), назначенные партиции и текущий <strong>Lag</strong> (отставание).</li>
+<li>🖥️ <strong>Nodes (Узлы кластера):</strong> Список брокеров кластера, их ID, статус контроллера и конфигурация параметров.</li>
+<li>📡 <strong>Live Tail:</strong> Просмотр потока сообщений в реальном времени при их поступлении.</li>
+</ol>
+<hr>
+<h2>5. Первый тест в веб-интерфейсе: Создание топика и отправка сообщения</h2>
+<p>Давайте выполним первое практическое действие без единой строчки кода:</p>
+<ol>
+<li>В меню слева перейдите в <strong>Topics</strong>.</li>
+<li>Нажмите синюю кнопку <strong>Create a topic</strong> в правом верхнем углу.</li>
+<li>Заполните поля:<ul>
+<li><strong>Name:</strong> <code>quickstart-test</code></li>
+<li><strong>Partitions:</strong> <code>3</code></li>
+<li><strong>Replication Factor:</strong> <code>1</code></li>
+</ul>
+</li>
+<li>Нажмите <strong>Create</strong>.</li>
+<li>Нажмите на созданный топик <code>quickstart-test</code> и перейдите во вкладку <strong>Produce to topic</strong>.</li>
+<li>Введите:<ul>
+<li><strong>Key:</strong> <code>user_42</code></li>
+<li><strong>Value:</strong> <code>{&quot;event&quot;: &quot;user_logged_in&quot;, &quot;timestamp&quot;: 1718000000}</code></li>
+</ul>
+</li>
+<li>Нажмите <strong>Produce</strong>.</li>
+<li>Перейдите во вкладку <strong>Data</strong> внутри топика: вы увидите отправленное сообщение, его партицию, ключ, значение и оффсет 0!</li>
+</ol>
+<hr>
+<h2>6. Остановка и перезапуск лаборатории</h2>
+<ul>
+<li><strong>Остановить контейнеры</strong> (с сохранением данных):<pre><code class="language-bash">docker compose stop
+</code></pre>
+</li>
+<li><strong>Запустить снова:</strong><pre><code class="language-bash">docker compose start
+</code></pre>
+</li>
+<li><strong>Полностью остановить и удалить контейнеры:</strong><pre><code class="language-bash">docker compose down
+</code></pre>
+</li>
+</ul>
+<hr>
+<h2>❓ Задание для практики</h2>
+<ol>
+<li>Запустите кластер через <code>docker compose up -d</code>.</li>
+<li>Откройте AKHQ по адресу <code>http://localhost:8080</code>.</li>
+<li>Создайте топик <code>orders-stream</code> с 3 партициями.</li>
+<li>Отправьте 3 сообщения с ключами <code>order_1</code>, <code>order_2</code>, <code>order_3</code>.</li>
+<li>Посмотрите во вкладке <strong>Data</strong>, в какие именно партиции (0, 1 или 2) попали ваши сообщения.</li>
+</ol>
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/kafka/04_cli_practice_mastery">Модулю 4: Практика в терминале (Kafka CLI от А до Я)</a>, где мы научимся управлять Kafka как профессиональные инженеры через командную строку!</p>

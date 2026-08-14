@@ -1,0 +1,282 @@
+<h1>Модуль 6: Разработка приложений и паттерны интеграции</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Научиться писать надежные приложения (Producer и Consumer) на Python, освоить ручной коммит оффсетов, корректное завершение (Graceful Shutdown) и важнейший паттерн обработки ошибок — <strong>Dead Letter Queue (DLQ)</strong>.</p>
+</blockquote>
+<hr>
+<h2>1. Выбор библиотеки для Python</h2>
+<p>В мире Python для работы с Kafka есть две основные библиотеки:</p>
+<ol>
+<li><strong><code>confluent-kafka</code> (Рекомендуется):</strong> Высокопроизводительная C-библиотека (<code>librdkafka</code>) с Python-оберткой. Официальный клиент от Confluent, поддерживает все новейшие фичи, транзакции, сжатие и максимальную скорость.</li>
+<li><strong><code>kafka-python</code>:</strong> Чистая реализация на Python. Удобна для простых скриптов, но медленнее и медленнее обновляется.</li>
+</ol>
+<p>В нашем курсе мы разберем универсальный и надежный код на <strong><code>confluent-kafka</code></strong> (и приведем аналог на <code>kafka-python</code>).</p>
+<hr>
+<h2>2. Разработка Продьюсера (Producer)</h2>
+<p>Создадим надежный продюсер с включенной идемпотентностью, сжатием и подтверждением доставки (Delivery Callback).</p>
+<pre><code class="language-python"># labs/04_python_producer_consumer/producer.py
+import json
+import time
+from confluent_kafka import Producer
+
+# Конфигурация продюсера
+conf = {
+    &#39;bootstrap.servers&#39;: &#39;localhost:9092&#39;,
+    &#39;client.id&#39;: &#39;order-producer-service&#39;,
+    &#39;acks&#39;: &#39;all&#39;,                      # Ждем подтверждения от лидера и ISR
+    &#39;enable.idempotence&#39;: True,         # Защита от дублей при сетевых сбоях
+    &#39;compression.type&#39;: &#39;lz4&#39;,          # Быстрое сжатие
+    &#39;linger.ms&#39;: 10,                    # Батчинг сообщений (ждем до 10мс)
+}
+
+producer = Producer(conf)
+
+def delivery_report(err, msg):
+    &quot;&quot;&quot;Callback-функция, вызываемая брокером после записи сообщения&quot;&quot;&quot;
+    if err is not None:
+        print(f&quot;❌ Ошибка отправки сообщения: {err}&quot;)
+    else:
+        print(f&quot;✅ Сообщение доставлено в {msg.topic()} [Partition: {msg.partition()}] на Offset: {msg.offset()}&quot;)
+
+# Отправка 5 заказов
+for order_id in range(1, 6):
+    order_data = {
+        &quot;order_id&quot;: order_id,
+        &quot;user_id&quot;: f&quot;user_{order_id % 2}&quot;,
+        &quot;amount&quot;: 1000 * order_id,
+        &quot;status&quot;: &quot;CREATED&quot;,
+        &quot;created_at&quot;: time.time()
+    }
+    
+    # Ключ сообщения (гарантирует порядок по пользователю)
+    key = f&quot;user_{order_id % 2}&quot;.encode(&#39;utf-8&#39;)
+    # Тело сообщения (JSON)
+    value = json.dumps(order_data).encode(&#39;utf-8&#39;)
+    # Заголовки (Headers)
+    headers = [(&quot;trace-id&quot;, f&quot;trace-uuid-{order_id}&quot;.encode(&#39;utf-8&#39;)), (&quot;version&quot;, b&quot;1.0&quot;)]
+
+    producer.produce(
+        topic=&#39;orders&#39;,
+        key=key,
+        value=value,
+        headers=headers,
+        callback=delivery_report
+    )
+    # Обслуживаем внутреннюю очередь callback-ов
+    producer.poll(0)
+
+# Дожидаемся отправки всех сообщений из буфера
+print(&quot;⏳ Ожидание отправки всех сообщений...&quot;)
+producer.flush()
+print(&quot;🎉 Все сообщения успешно отправлены!&quot;)
+</code></pre>
+<hr>
+<h2>3. Разработка Консьюмера (Consumer)</h2>
+<p>Правильный консьюмер должен:</p>
+<ol>
+<li>Использовать постоянный <code>group.id</code>.</li>
+<li>Читать данные в бесконечном цикле через <code>poll()</code>.</li>
+<li>Корректно коммитить оффсет только <strong>после</strong> успешной обработки сообщения (семантика <em>At-Least-Once</em>).</li>
+<li>Корректно завершать работу (Graceful Shutdown) при остановке процесса (<code>Ctrl+C</code> или SIGTERM).</li>
+</ol>
+<pre><code class="language-python"># labs/04_python_producer_consumer/consumer.py
+import json
+import signal
+import sys
+from confluent_kafka import Consumer, KafkaError
+
+conf = {
+    &#39;bootstrap.servers&#39;: &#39;localhost:9092&#39;,
+    &#39;group.id&#39;: &#39;order-processing-service&#39;,
+    &#39;auto.offset.reset&#39;: &#39;earliest&#39;,     # Если оффсета нет, читать с начала
+    &#39;enable.auto.commit&#39;: False,         # Ручной коммит для надежности
+}
+
+consumer = Consumer(conf)
+running = True
+
+def shutdown_handler(sig, frame):
+    global running
+    print(&quot;\n🛑 Получен сигнал остановки. Завершаем работу...&quot;)
+    running = False
+
+signal.signal(signal.SIGINT, shutdown_handler)
+signal.signal(signal.SIGTERM, shutdown_handler)
+
+consumer.subscribe([&#39;orders&#39;])
+print(&quot;🚀 Консьюмер запущен и ожидает заказов. Для выхода нажмите Ctrl+C...&quot;)
+
+try:
+    while running:
+        msg = consumer.poll(timeout=1.0)
+        if msg is None:
+            continue
+        if msg.error():
+            if msg.error().code() == KafkaError._PARTITION_EOF:
+                continue
+            else:
+                print(f&quot;❌ Ошибка Kafka: {msg.error()}&quot;)
+                break
+
+        # Обработка полученного сообщения
+        try:
+            key = msg.key().decode(&#39;utf-8&#39;) if msg.key() else None
+            payload = json.loads(msg.value().decode(&#39;utf-8&#39;))
+            print(f&quot;📦 [P:{msg.partition()} | Off:{msg.offset()}] Получен заказ #{payload[&#39;order_id&#39;]} на {payload[&#39;amount&#39;]} руб.&quot;)
+            
+            # 1. Выполняем бизнес-логику (например, списываем средства)
+            # ... бизнес-логика ...
+            
+            # 2. Ручной коммит оффсета после успешной обработки
+            consumer.commit(message=msg, asynchronous=False)
+            
+        except Exception as e:
+            print(f&quot;💥 Ошибка обработки сообщения: {e}&quot;)
+
+finally:
+    # Закрываем консьюмер, отдаем партиции кластеру без долгого таймаута
+    consumer.close()
+    print(&quot;👋 Консьюмер корректно остановлен.&quot;)
+</code></pre>
+<hr>
+<h2>4. Паттерн Dead Letter Queue (DLQ)</h2>
+<p>Что произойдет, если в топик <code>orders</code> попадет «ядовитое» сообщение (Poison Pill) — например, битый JSON (<code>{invalid_json...</code>), который консьюмер не может распарсить?</p>
+<pre><code class="language-mermaid">graph LR
+    subgraph Проблема без DLQ
+        P[(Топик Orders)] --&gt;|Битый JSON| BadConsumer[Консьюмер]
+        BadConsumer --&gt;|Ошибка парсинга| BadConsumer
+        BadConsumer -.-&gt;|Оффсет не коммитится, цикл завис!| BadConsumer
+    end
+</code></pre>
+<p>Если оффсет не закоммитить, консьюмер будет падать и перезапускаться бесконечно, и вся очередь встанет!</p>
+<h3>Решение: Паттерн DLQ (Очередь мертвых писем)</h3>
+<ol>
+<li>Консьюмер перехватывает ошибку (<code>try...except</code>).</li>
+<li>Сообщение пересылается в специальный топик <code>orders.DLQ</code> с добавлением служебных заголовков (причина ошибки, время падения, имя сервиса).</li>
+<li>Оффсет исходного сообщения коммитится в основном топике, и консьюмер спокойно продолжает обрабатывать следующие корректные заказы!</li>
+<li>Инженеры могут исследовать сообщения в DLQ топике через AKHQ и исправить проблему.</li>
+</ol>
+<pre><code class="language-mermaid">graph TD
+    KafkaMain[(Топик: orders)] --&gt;|Читает сообщение| Consumer[Order Consumer]
+    Consumer --&gt;|Валидный JSON| Success[Бизнес-логика + Коммит]
+    Consumer --&gt;|Битый JSON / Сбой| DLQ_Producer[DLQ Handler]
+    DLQ_Producer --&gt;|Пересылает с хедером x-error-reason| KafkaDLQ[(Топик: orders.DLQ)]
+    DLQ_Producer --&gt;|Коммитит оффсет в orders| KafkaMain
+</code></pre>
+<hr>
+<h2>5. Контракты данных и Schema Registry (Avro / Protobuf)</h2>
+<p>В наших учебных примерах мы используем текстовый формат <strong>JSON</strong>. Он удобен, понятен человеку и легко читается в AKHQ. Однако в реальном Enterprise-продакшене у чистого JSON есть критический недостаток — <strong>отсутствие строгой схемы данных</strong>.</p>
+<h3>В чём опасность чистого JSON?</h3>
+<p>Представьте ситуацию:</p>
+<ol>
+<li>Команда сервиса заказов обновляет поле в JSON: было <code>&quot;user_id&quot;: 105</code>, а стало <code>&quot;customer_id&quot;: 105</code>.</li>
+<li>Продьюсер отправляет новые сообщения в Kafka.</li>
+<li>Десять независимых консьюмеров других команд падают с ошибкой <code>KeyError: &#39;user_id&#39;</code>. Пайплайн встал.</li>
+</ol>
+<pre><code class="language-mermaid">graph LR
+    Producer[Producer Service] --&gt;|1. Регистрирует схему v2| SR[Confluent Schema Registry]
+    Producer --&gt;|2. Отправляет бинарный Avro + Schema ID: 42| Kafka[(Kafka Topic)]
+    Kafka --&gt;|3. Читает бинарные данные| Consumer[Consumer Service]
+    Consumer --&gt;|4. Запрашивает схему по ID: 42| SR
+</code></pre>
+<h3>Как решает проблему Schema Registry?</h3>
+<p><strong>Schema Registry</strong> — это отдельный легковесный сервис, хранящий реестр версий схем (обычно в форматах <strong>Apache Avro</strong>, <strong>Protobuf</strong> или <strong>JSON Schema</strong>):</p>
+<ul>
+<li>🔒 <strong>Контроль совместимости (Compatibility Checks):</strong> Если продюсер пытается отправить сообщение с несовместимой схемой (например, удалил обязательное поле), Schema Registry отклонит отправку ещё до попадания в Kafka!</li>
+<li>🗜️ <strong>Сверхкомпактность:</strong> В бинарном Avro/Protobuf не передаются названия полей в каждом сообщении (<code>&quot;user_id&quot;</code>, <code>&quot;amount&quot;</code>), а только сами сжатые байты и 4-байтный ID схемы. Это экономит до 70–80% сетевого трафика и места на диске.</li>
+</ul>
+<hr>
+<h2>6. Практический запуск скриптов</h2>
+<p>Все файлы для этого модуля уже подготовлены в папке <code>labs/04_python_producer_consumer/</code>.</p>
+<h3>Установка зависимостей:</h3>
+<pre><code class="language-bash">pip install confluent-kafka
+</code></pre>
+<h3>Запуск консьюмера в первом терминале:</h3>
+<pre><code class="language-bash">python labs/04_python_producer_consumer/consumer.py
+</code></pre>
+<h3>Запуск продюсера во втором терминале:</h3>
+<pre><code class="language-bash">python labs/04_python_producer_consumer/producer.py
+</code></pre>
+<p>Откройте AKHQ (<code>http://localhost:8080</code>), найдите топик <code>orders</code> и консьюмер-группу <code>order-processing-service</code> — посмотрите, как сообщения были успешно прочитаны и <code>LAG</code> равен 0!</p>
+<hr>
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li><p><strong>Почему в продакшене рекомендуется отключать <code>enable.auto.commit = False</code> и выполнять коммит вручную?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Автоматический коммит срабатывает периодически по таймеру (например, каждые 5 секунд). Если консьюмер прочитал пачку сообщений, таймер закоммитил оффсет, а через 1 секунду сервис упал посреди обработки — оставшиеся сообщения будут навсегда потеряны (семантика <em>At-Most-Once</em>). Ручной коммит гарантирует, что оффсет зафиксируется <strong>только после успешного завершения бизнес-логики</strong> (<em>At-Least-Once</em>).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+<li><p><strong>Что такое Poison Pill («отравленная пилюля») и как Dead Letter Queue (DLQ) спасает от остановки консьюмера?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Poison Pill — это некорректное сообщение (битый JSON, невалидный тип данных), вызывающее необработанное исключение в коде консьюмера. Без DLQ консьюмер падает, не коммитит оффсет, перезапускается и снова падает на том же сообщении. Паттерн DLQ перехватывает ошибку, перекладывает проблемное сообщение в топик <code>.DLQ</code> для ручного разбора и коммитит оффсет в основном топике, позволяя очереди двигаться дальше.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+<li><p><strong>Зачем в функцию <code>producer.produce()</code> передавать callback <code>delivery_report</code> и зачем вызывать <code>producer.poll(0)</code> / <code>producer.flush()</code>?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><code>producer.produce()</code> является асинхронным и сразу возвращает управление, помещая сообщение в локальный буфер. Вызов <code>poll(0)</code> позволяет библиотеке обработать события доставки (вызвать delivery callback с успехом или ошибкой), а <code>flush()</code> блокирует поток перед завершением программы, гарантируя, что все накопленные сообщения отправлены на брокер.</p>
+      </div>
+    </div>
+  </div>
+</div></li>
+</ol>
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/kafka/07_best_practices_final_lab">Модулю 7: Лучшие практики, частые ошибки и финальный проект</a>!</p>

@@ -1,0 +1,87 @@
+{
+  "id": 1,
+  "slug": "kafka",
+  "title": "Apache Kafka: От Новичка до Проектирования Систем",
+  "subtitle": "Интерактивный практический курс для QA-инженеров, SDET и разработчиков",
+  "description": "Погрузитесь в устройство Apache Kafka от фундаментальной теории распределенных логов до написания надежных микросервисов на Python с обработкой ошибок и DLQ.",
+  "image": "assets/images/courses/kafka-course-cover.png",
+  "author": {
+    "name": "Алексей Чижов",
+    "role": "Fullstack QA Automation Engineer",
+    "avatar": "assets/images/alex_photo.png"
+  },
+  "modules": [
+    {
+      "id": 1,
+      "number": "01",
+      "slug": "01_intro_and_concepts",
+      "title": "Введение в брокеры и событийную архитектуру",
+      "readTime": "35 мин",
+      "type": "Теория & Концепции",
+      "hasQuiz": true
+    },
+    {
+      "id": 2,
+      "number": "02",
+      "slug": "02_kafka_core_architecture",
+      "title": "Фундаментальная архитектура Apache Kafka",
+      "readTime": "45 мин",
+      "type": "Архитектура & Схемы",
+      "hasQuiz": true
+    },
+    {
+      "id": 3,
+      "number": "03",
+      "slug": "03_lab_setup",
+      "title": "Разворачивание лаборатории (Docker + AKHQ)",
+      "readTime": "25 мин",
+      "type": "Практикум & Стенд",
+      "hasQuiz": true
+    },
+    {
+      "id": 4,
+      "number": "04",
+      "slug": "04_cli_practice_mastery",
+      "title": "Практика в терминале (Kafka CLI от А до Я)",
+      "readTime": "40 мин",
+      "type": "Консольный практикум",
+      "hasQuiz": true
+    },
+    {
+      "id": 5,
+      "number": "05",
+      "slug": "05_storage_batches_headers",
+      "title": "Хранение данных, батчинг и заголовки (Deep Dive)",
+      "readTime": "35 мин",
+      "type": "Глубокое погружение",
+      "hasQuiz": true
+    },
+    {
+      "id": 6,
+      "number": "06",
+      "slug": "06_app_development_patterns",
+      "title": "Разработка приложений на Python (Producer, Consumer & DLQ)",
+      "readTime": "50 мин",
+      "type": "Разработка & Python",
+      "hasQuiz": true
+    },
+    {
+      "id": 7,
+      "number": "07",
+      "slug": "07_best_practices_final_lab",
+      "title": "Лучшие практики, частые ошибки и финальный проект",
+      "readTime": "45 мин",
+      "type": "Финальный проект",
+      "hasQuiz": true
+    },
+    {
+      "id": 8,
+      "number": "08",
+      "slug": "08_cheatsheet",
+      "title": "Справочник: Экспресс-шпаргалка по Apache Kafka",
+      "readTime": "15 мин",
+      "type": "Справочник & Команды",
+      "hasQuiz": false
+    }
+  ]
+}

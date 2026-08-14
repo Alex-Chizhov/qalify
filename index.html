@@ -30,30 +30,48 @@
   <!-- CSS Stylesheet & IDE Syntax Highlighting -->
   <link rel="stylesheet"
     href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/tokyo-night-dark.min.css">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=2.5">
 </head>
 
 <body>
 
   <div class="site-wrapper">
-    <!-- Header (Title only, menu removed per instructions) -->
+    <!-- Header -->
     <header class="header">
       <canvas id="headerPlexus" class="header-plexus-canvas"></canvas>
       <div class="container">
         <div class="header-content">
-          <a id="brandLogo" class="brand-logo" title="На главную">
+          <a id="brandLogo" class="brand-logo" title="На главную" href="#/">
             <div class="brand-icon">QA</div>
             <div class="brand-text-group">
-              <span class="brand-title">QAlify Blog</span>
+              <span class="brand-title">QAlify</span>
               <span class="brand-tagline">Автоматизация & QA</span>
             </div>
           </a>
+
+          <!-- Main Navigation Menu -->
+          <nav class="header-nav" aria-label="Основная навигация">
+            <a href="#/" id="navBlog" class="nav-link active">
+              <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+              </svg>
+              <span>Блог</span>
+            </a>
+            <a href="#/courses" id="navCourses" class="nav-link">
+              <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
+                <path d="M6 12v5c3 3 9 3 12 0v-5"></path>
+              </svg>
+              <span>Курсы</span>
+            </a>
+          </nav>
         </div>
       </div>
     </header>
 
-    <!-- Main Container Layout -->
-    <main class="main-layout container">
+    <!-- Main Blog Layout (with blog sidebar) -->
+    <main id="blogView" class="main-layout container">
       <div class="layout-grid">
 
         <!-- Left Main Content Column -->
@@ -184,6 +202,123 @@
       </div>
     </main>
 
+    <!-- Courses Catalog View (Full width, no blog sidebar) -->
+    <section id="coursesCatalogView" class="courses-catalog-view container" style="display: none;">
+      <div class="courses-hero">
+        <div class="hero-badge">
+          <span class="badge-dot"></span>
+          <span>Интерактивные практикумы & курсы</span>
+        </div>
+        <h1 class="courses-title">Обучающие курсы по автоматизации и архитектуре</h1>
+        <p class="courses-subtitle">
+          Полноценные интерактивные программы с реальной практикой в терминале, кодом на Python, развертыванием стендов в Docker и вопросами для самопроверки.
+        </p>
+      </div>
+
+      <div id="coursesGrid" class="courses-grid">
+        <!-- Dynamically populated by app.js -->
+      </div>
+    </section>
+
+    <!-- Course Player View (Dedicated Course Layout) -->
+    <section id="coursePlayerView" class="course-player-view container" style="display: none;">
+      <div class="course-player-layout">
+        
+        <!-- Left Sticky Sidebar: Course TOC & Progress -->
+        <aside class="course-sidebar">
+          <div class="course-sidebar-card">
+            
+            <a href="#/courses" id="btnBackToCourses" class="course-back-link">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+              </svg>
+              <span>Все курсы</span>
+            </a>
+
+            <div class="course-sidebar-header">
+              <span id="courseSidebarBadge" class="course-badge">Практический курс</span>
+              <h2 id="courseSidebarTitle" class="course-sidebar-title">Apache Kafka</h2>
+            </div>
+
+            <!-- Progress Tracker -->
+            <div class="course-progress-box">
+              <div class="progress-info">
+                <span class="progress-title">Прогресс обучения</span>
+                <span id="courseProgressPercent" class="progress-pct">0%</span>
+              </div>
+              <div class="progress-bar-bg">
+                <div id="courseProgressBarFill" class="progress-bar-fill" style="width: 0%;"></div>
+              </div>
+              <div class="progress-sub">
+                <span id="courseProgressCount">0 из 8 тем пройдено</span>
+              </div>
+            </div>
+
+            <!-- Modules List Navigation -->
+            <div class="course-nav-header">
+              <span>📚 Программа курса</span>
+            </div>
+
+            <nav id="courseModulesNav" class="course-modules-nav">
+              <!-- Dynamically populated by app.js -->
+            </nav>
+
+          </div>
+        </aside>
+
+        <!-- Right Content Area: Current Lesson / Module -->
+        <div class="course-main-area">
+          
+          <!-- Top Bar with Breadcrumbs and Complete Checkbox -->
+          <div class="course-top-bar">
+            <div class="course-breadcrumbs">
+              <a href="#/courses">Курсы</a>
+              <span class="crumb-sep">/</span>
+              <span id="crumbCourseName">Apache Kafka</span>
+              <span class="crumb-sep">/</span>
+              <span id="crumbModuleName" class="crumb-active">Модуль 1</span>
+            </div>
+
+            <button id="btnToggleModuleCompleted" class="btn-module-check" title="Отметить тему как изученную">
+              <svg class="check-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+              <span id="moduleCheckText">Отметить как пройденный</span>
+            </button>
+          </div>
+
+          <!-- Module Body Content -->
+          <div class="course-content-card">
+            <div id="courseModuleContent" class="course-module-content">
+              <!-- Populated by app.js from HTML -->
+            </div>
+
+            <!-- Bottom Pagination Navigation Buttons -->
+            <div class="course-pagination-footer">
+              <button id="btnPrevModule" class="btn-course-step btn-step-prev">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="19" y1="12" x2="5" y2="12"></line>
+                  <polyline points="12 19 5 12 12 5"></polyline>
+                </svg>
+                <span class="btn-step-text">Предыдущий модуль</span>
+              </button>
+
+              <button id="btnNextModule" class="btn-course-step btn-step-next">
+                <span id="nextStepText" class="btn-step-text">Следующий модуль</span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                  <polyline points="12 5 19 12 12 19"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+    </section>
+
     <!-- Footer -->
     <footer class="footer">
       <div class="container">
@@ -192,11 +327,12 @@
     </footer>
   </div>
 
-  <!-- Highlight.js Syntax Highlighter & App Logic -->
+  <!-- Highlight.js Syntax Highlighter, Mermaid.js & App Logic -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/python.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <script src="js/plexus.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/app.js?v=2.5"></script>
 
 </body>
 

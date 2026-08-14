@@ -1,0 +1,209 @@
+<h1>Модуль 5: Хранение данных, батчинг и заголовки (Deep Dive)</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Заглянуть «под капот» дискового хранилища Kafka: понять устройство сегментов (<code>.log</code>, <code>.index</code>, <code>.timeindex</code>), изучить политики очистки данных (Retention vs Compaction), настроить батчинг и сжатие для максимального throughput, а также научиться работать с Заголовками сообщений (Headers).</p>
+</blockquote>
+<hr>
+<h2>1. Как Kafka хранит данные на диске?</h2>
+<p>Главный секрет рекордной производительности Apache Kafka — <strong>последовательная запись на диск (Sequential Disk I/O)</strong> в сочетании с механизмом <strong>Zero-Copy</strong> операционной системы (системный вызов <code>sendfile</code>).</p>
+<blockquote>
+<p>💡 <strong>Инженерный факт:</strong> Последовательная запись на обычный HDD диск достигает ~100-200 МБ/с, что в разы быстрее, чем случайный доступ (Random Access) к памяти в перегруженных базах данных с B-деревьями.</p>
+</blockquote>
+<p>Каждая партиция каждого топика хранится на файловой системе брокера в отдельной директории вида: <code>&lt;topic_name&gt;-&lt;partition_id&gt;</code>.</p>
+<p><img src="courses/kafka/assets/log_segments_disk.jpg" alt="Log Segments on Disk"></p>
+<hr>
+<h2>2. Анатомия Сегментов (Segments)</h2>
+<p>Партиция не хранится в одном бесконечно растущем файле. Вместо этого лог разбивается на <strong>сегменты (segments)</strong> фиксированного размера (по умолчанию 1 ГБ, параметр <code>segment.bytes</code>).</p>
+<p>Внутри папки партиции вы увидите тройки файлов:</p>
+<ul>
+<li><code>00000000000000000000.log</code> — бинарный файл, куда последовательно пишутся сжатые пачки сообщений (RecordBatches).</li>
+<li><code>00000000000000000000.index</code> — <strong>разреженный индекс (Sparse Index)</strong>: таблица, связывающая логический номер <em>Оффсета</em> с физическим <em>байтовым смещением (Position)</em> в <code>.log</code> файле.</li>
+<li><code>00000000000000000000.timeindex</code> — индекс по времени (Timestamp $\to$ Offset), позволяющий мгновенно искать сообщения по дате и времени.</li>
+</ul>
+<p>Имя файла сегмента соответствует <strong>базовому оффсету (Base Offset)</strong> — оффсету первого сообщения в этом сегменте.</p>
+<h3>Активный сегмент (Active Segment)</h3>
+<p>Всегда есть ровно один <strong>активный сегмент</strong> — сегмент, в который в текущий момент пишутся новые сообщения. Как только его размер превышает <code>segment.bytes</code> (или проходит время <code>segment.ms</code>), он закрывается и становится read-only, а брокер открывает новый активный сегмент.</p>
+<hr>
+<h2>3. Практика: Инспекция сегментов утилитой <code>DumpLogSegments</code></h2>
+<p>Давайте посмотрим на реальный бинарный сегмент изнутри!</p>
+<p>Выполните команду в терминале:</p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-run-class.sh kafka.tools.DumpLogSegments \
+  --files /tmp/kraft-combined-logs/battle-topic-0/00000000000000000000.log \
+  --print-data-log
+</code></pre>
+<p><em>Пример вывода:</em></p>
+<pre><code class="language-text">baseOffset: 0 lastOffset: 1 count: 2 baseSequence: -1 lastSequence: -1 producerId: -1 producerEpoch: -1 partitionLeaderEpoch: 0 isTransactional: false isControlBatch: false position: 0 CreateTime: 1718012345678 size: 140 magic: 2 compresscodec: NONE crc: 2847192842 isvalid: true
+| offset: 0 CreateTime: 1718012345678 keySize: 2 valueSize: 22 sequence: -1 headerKeys: [] key: k1 payload: Сообщение 1
+| offset: 1 CreateTime: 1718012345680 keySize: 2 valueSize: 22 sequence: -1 headerKeys: [] key: k4 payload: Сообщение 4
+</code></pre>
+<p>Здесь наглядно видны: физическая позиция на диске (<code>position: 0</code>), размер (<code>size: 140</code>), CRC чексумма, ключ и тело сообщения.</p>
+<hr>
+<h2>4. Политики очистки данных (Cleanup Policies)</h2>
+<h3>1. Удаление по времени и размеру (<code>cleanup.policy=delete</code>)</h3>
+<p>Используется по умолчанию. Старые закрытые сегменты удаляются, если:</p>
+<ul>
+<li>Возраст сегмента превысил <code>retention.ms</code> (по умолчанию 7 дней: <code>604800000</code> мс).</li>
+<li>Суммарный объем топика превысил <code>retention.bytes</code> (по умолчанию <code>-1</code> — без ограничений по размеру).</li>
+</ul>
+<h3>2. Компактизация лога (<code>cleanup.policy=compact</code>)</h3>
+<p>Применяется, когда в топике хранится текущее состояние сущности (например, профиль пользователя, текущий баланс счета, таблица в БД).</p>
+<pre><code class="language-mermaid">graph TD
+    subgraph До Компактизации
+        M1[&quot;Offset 0 | Key: user_1 | Val: Name=Alex&quot;]
+        M2[&quot;Offset 1 | Key: user_2 | Val: Name=Bob&quot;]
+        M3[&quot;Offset 2 | Key: user_1 | Val: Name=Alexander&quot;]
+        M4[&quot;Offset 3 | Key: user_3 | Val: Name=Charlie&quot;]
+        M5[&quot;Offset 4 | Key: user_2 | Val: Name=Bobby&quot;]
+    end
+    subgraph После Компактизации
+        C1[&quot;Offset 2 | Key: user_1 | Val: Name=Alexander&quot;]
+        C2[&quot;Offset 3 | Key: user_3 | Val: Name=Charlie&quot;]
+        C3[&quot;Offset 4 | Key: user_2 | Val: Name=Bobby&quot;]
+    end
+</code></pre>
+<ul>
+<li>Kafka удаляет устаревшие версии записей, оставляя <strong>только последнее актуальное значение для каждого ключа</strong>.</li>
+<li><strong>Tombstone (Надгробный камень):</strong> Если отправить сообщение с ключом <code>user_1</code> и значением <code>null</code>, Kafka удалит этот ключ полностью.</li>
+</ul>
+<hr>
+<h2>5. Батчинг (Batching) и Сжатие (Compression)</h2>
+<p>Отправлять каждое сообщение по сети отдельным HTTP/TCP пакетом неэффективно. Продьюсер Kafka группирует сообщения в <strong>пачки (Батчи)</strong> перед отправкой на брокер.</p>
+<pre><code class="language-mermaid">graph LR
+    App[Приложение] --&gt;|Send msg 1| Buffer[Буфер в памяти]
+    App --&gt;|Send msg 2| Buffer
+    App --&gt;|Send msg 3| Buffer
+    Buffer --&gt;|linger.ms = 10ms ИЛИ batch.size = 32KB| BatchSend[Сжатый пакет по TCP] --&gt; Broker[(Kafka Broker)]
+</code></pre>
+<h3>Ключевые параметры продюсера:</h3>
+<ol>
+<li><code>batch.size</code>: Максимальный размер батча в байтах (по умолчанию 16384 = 16 КБ). Для Highload часто увеличивают до 64 КБ или 128 КБ.</li>
+<li><code>linger.ms</code>: Максимальное время ожидания накопления батча (по умолчанию 0 мс). Установка <code>linger.ms = 10</code> заставляет продюсер подождать 10 миллисекунд перед отправкой — это позволяет накопить сотни сообщений в один пакет и драматически снизить нагрузку на сеть и CPU!</li>
+<li><code>compression.type</code>: Алгоритм сжатия батча:<ul>
+<li><code>lz4</code> — самый быстрый (минимальная нагрузка на CPU, отличный баланс).</li>
+<li><code>snappy</code> — быстрая альтернатива от Google.</li>
+<li><code>zstd</code> — лучшая степень сжатия от Facebook (идеально для экономии диска и сети).</li>
+<li><code>gzip</code> — классический, но требует больше CPU.</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2>6. Заголовки сообщений (Headers)</h2>
+<p><strong>Заголовки (Record Headers)</strong> — это пары ключ-значение, передаваемые вместе с сообщением, но не входящие в его <code>value</code>.</p>
+<h3>Зачем нужны заголовки?</h3>
+<ol>
+<li>🔍 <strong>Сквозная трассировка (Distributed Tracing):</strong> Передача <code>traceparent</code> (OpenTelemetry / Jaeger), чтобы связать логи микросервисов в один трейс.</li>
+<li>🏷️ <strong>Маршрутизация и фильтрация:</strong> Позволяет консьюмеру понять тип события или версию схемы (<code>schema-version: v2</code>) без необходимости парсить тяжелое JSON/Avro тело сообщения.</li>
+<li>🏢 <strong>Мультитенантность:</strong> Передача <code>tenant-id</code> или <code>environment: production</code>.</li>
+</ol>
+<h3>Практика: Отправка и чтение сообщений с Заголовками через CLI</h3>
+<p><strong>Отправка сообщения с заголовками:</strong></p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic headers-topic \
+  --property parse.headers=true \
+  --property headers.delimiter=&quot;;&quot; \
+  --property headers.separator=&quot;:&quot; \
+  --property parse.key=true \
+  --property key.separator=&quot;=&quot;
+</code></pre>
+<p>Вводите строку в формате: <code>header1:val1;header2:val2 \t key=value</code>:</p>
+<pre><code class="language-text">traceId:abc-123;app:order-svc	order_99={&quot;total&quot;: 1500, &quot;currency&quot;: &quot;RUB&quot;}
+</code></pre>
+<p><strong>Чтение сообщений с отображением заголовков:</strong></p>
+<pre><code class="language-bash">docker exec -it kafka-broker /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic headers-topic \
+  --from-beginning \
+  --property print.headers=true \
+  --property print.key=true \
+  --property print.value=true
+</code></pre>
+<p><em>Вывод:</em></p>
+<pre><code class="language-text">traceId:abc-123,app:order-svc	order_99	{&quot;total&quot;: 1500, &quot;currency&quot;: &quot;RUB&quot;}
+</code></pre>
+<hr>
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li><p><strong>Для чего нужен файл <code>.index</code> рядом с файлом <code>.log</code>? Почему Kafka не читает <code>.log</code> файл от начала до конца при поиске сообщения с оффсетом 15000?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><code>.index</code> — это разреженный индекс (Sparse Index), связывающий логический оффсет с точной позицией байта в <code>.log</code> файле. Если бы индекса не было, чтение терабайтного файла с начала для поиска одного оффсета занимало бы секунды (O(N)). С помощью бинарного поиска по компактному <code>.index</code> файлу брокер за микросекунды находит нужный диапазон байт и делает прямой системный вызов <code>seek</code> к диску.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+<li><p><strong>Как параметр <code>linger.ms = 20</code> влияет на задержку (latency) и пропускную способность (throughput)?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><code>linger.ms = 20</code> заставляет продюсер подождать до 20 миллисекунд перед отправкой каждого сетевого пакета, чтобы дать возможность накопиться большему количеству сообщений в буфере (<code>batch.size</code>). </p>
+<ul>
+<li><strong>Latency (задержка):</strong> немного увеличивается (максимум на 20 мс).</li>
+<li><strong>Throughput (пропускная способность):</strong> резко возрастает (в 5–10 раз), так как сеть и диск обрабатывают большие сжатые пачки вместо миллионов мелких отдельных пакетов.
+      </div>
+    </div>
+  </div>
+</div></li>
+</ul>
+</li>
+<li><p><strong>Что произойдет, если в топик с <code>cleanup.policy=compact</code> отправить сообщение с существующим ключом <code>user_55</code> и <code>value=null</code>?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Такое сообщение называется <strong>Tombstone (надгробный камень)</strong>. При следующем цикле фоновой компактизации (Log Cleaner) брокер удалит абсолютно все предыдущие записи с ключом <code>user_55</code>, а затем удалит и сам Tombstone. Это стандартный механизм полного удаления сущности в топиках с компактизацией.</p>
+      </div>
+    </div>
+  </div>
+</div></li>
+</ol>
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/kafka/06_app_development_patterns">Модулю 6: Разработка приложений и паттерны интеграции</a>, где мы напишем полноценный код на Python с обработкой ошибок и Dead Letter Queue (DLQ)!</p>

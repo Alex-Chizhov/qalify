@@ -1,0 +1,262 @@
+<h1>Модуль 7: Лучшие практики, частые ошибки и финальный проект</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Закрепить знания, разобрать 10 критических ошибок новичков при работе с Kafka в продакшене, изучить ключевые метрики мониторинга и выполнить итоговый практический проект «Микросервисный пайплайн интернет-магазина».</p>
+</blockquote>
+<hr>
+<h2>1. Топ-10 частых ошибок начинающих разработчиков</h2>
+<h3>1. ❌ Миф: «Порядок сообщений гарантируется во всем топике»</h3>
+<ul>
+<li><strong>Реальность:</strong> Порядок гарантирован <strong>ТОЛЬКО внутри одной партиции</strong>. Если события одного заказа (<code>OrderCreated</code>, <code>PaymentSuccess</code>, <code>OrderShipped</code>) отправлять без ключа или с разными ключами, они попадут в разные партиции и консьюмер может получить <code>OrderShipped</code> раньше, чем <code>OrderCreated</code>!</li>
+<li><strong>Правило:</strong> Всегда передавайте ID бизнес-сущности в качестве ключа (<code>key=order_id</code>).</li>
+</ul>
+<hr>
+<h3>2. ❌ Проблема «Горячей партиции» (Hot Partition)</h3>
+<ul>
+<li><strong>Причина:</strong> Если 95% сообщений отправляются с одним и тем же ключом (например, ID корпоративного клиента или пустой строкой <code>key=&quot;&quot;</code>), то одна партиция перегружена на 100%, а остальные 5 партиций простаивают.</li>
+<li><strong>Правило:</strong> Выбирайте ключ с высокой энтропией (равномерным распределением значений).</li>
+</ul>
+<hr>
+<h3>3. ❌ Зависание консьюмера и <code>max.poll.interval.ms</code></h3>
+<ul>
+<li><strong>Причина:</strong> Консьюмер забирает пачку из 500 сообщений и начинает синхронно делать тяжелые HTTP-запросы или долгие вычисления. Если обработка длится дольше <code>max.poll.interval.ms</code> (по умолчанию 5 минут), брокер считает консьюмер «мертвым», исключает его из группы и запускает <strong>Rebalance</strong>. После ребалансировки эти же сообщения отдаются другому консьюмеру, он тоже зависает на 5 минут — и кластер уходит в бесконечный шторм ребалансировок!</li>
+<li><strong>Правило:</strong> Уменьшайте <code>max.poll.records</code>, обрабатывайте сообщения асинхронно или выносите тяжелую логику в background worker pool.</li>
+</ul>
+<hr>
+<h3>4. ❌ Использование <code>acks=0</code> для критически важных данных</h3>
+<ul>
+<li><strong>Причина:</strong> При <code>acks=0</code> продюсер не получает подтверждения. При кратковременном сетевом сбое или перезагрузке брокера данные безвозвратно теряются без единой ошибки в логах приложения!</li>
+<li><strong>Правило:</strong> Для финансовых и бизнес-критичных данных всегда используйте <code>acks=all</code> в связке с <code>min.insync.replicas=2</code>.</li>
+</ul>
+<hr>
+<h3>5. ❌ Попытка уменьшить число партиций</h3>
+<ul>
+<li><strong>Реальность:</strong> В Kafka нельзя выполнить <code>alter --partitions</code> в меньшую сторону. Если вы создали топик с 100 партициями, уменьшить его до 10 можно только полным пересозданием топика и миграцией данных.</li>
+<li><strong>Правило:</strong> Начинайте с разумного числа партиций (например, 3–6–12), масштабируя их по мере роста нагрузки.</li>
+</ul>
+<hr>
+<h3>6. ❌ Хранение гигантских файлов (10–100 МБ) в Kafka</h3>
+<ul>
+<li><strong>Реальность:</strong> Kafka спроектирована для работы с миллионами небольших сообщений (от сотен байт до сотен килобайт). Передача файлов по 50 МБ через Kafka перегружает память брокеров и снижает пропускную способность.</li>
+<li><strong>Правило:</strong> Используйте паттерн <strong>Claim Check</strong>: большой файл загружается в S3/MinIO, а в Kafka отправляется только ссылка и метаданные (<code>{&quot;s3_url&quot;: &quot;s3://bucket/photo.jpg&quot;, &quot;size&quot;: 52428800}</code>).</li>
+</ul>
+<hr>
+<h3>7. ❌ Бесконечный цикл на битом сообщении (Poison Pill)</h3>
+<ul>
+<li><strong>Причина:</strong> Консьюмер падает при ошибке десериализации, оффсет не коммитится, после перезапуска он читает это же битое сообщение снова и снова.</li>
+<li><strong>Правило:</strong> Всегда внедряйте <strong>Dead Letter Queue (DLQ)</strong>.</li>
+</ul>
+<hr>
+<h3>8. ❌ Неправильная настройка <code>auto.offset.reset</code></h3>
+<ul>
+<li>Если сервис запускается впервые с новым <code>group.id</code>, настройка по умолчанию <code>latest</code> приведет к тому, что сервис <strong>проигнорирует все накопившиеся ранее сообщения</strong> и будет ждать только новые.</li>
+<li><strong>Правило:</strong> Для сервисов обработки истории ставьте <code>auto.offset.reset = earliest</code>.</li>
+</ul>
+<hr>
+<h3>9. ❌ Преждевременный коммит оффсета (At-Most-Once баг)</h3>
+<ul>
+<li>Если закоммитить оффсет до того, как запись успешно сохранилась в PostgreSQL/ClickHouse, при аварийной остановке сервиса (OOM / Kill) данные будут безвозвратно потеряны.</li>
+<li><strong>Правило:</strong> Сначала фиксируйте транзакцию в БД, затем коммитьте оффсет в Kafka.</li>
+</ul>
+<hr>
+<h3>10. ❌ Игнорирование <code>enable.idempotence</code></h3>
+<ul>
+<li>При сетевом таймауте продюсер может переотправить сообщение, которое брокер на самом деле уже успел записать. Без включенной идемпотентности в топике появится дубликат.</li>
+<li><strong>Правило:</strong> Всегда включайте <code>enable.idempotence = true</code> (в Confluent Kafka и Kafka 3.0+ включено по умолчанию).</li>
+</ul>
+<hr>
+<hr>
+<h2>2. Паттерн Transactional Outbox (Надежная связка БД + Kafka)</h2>
+<p>Классическая дилемма при проектировании микросервисов:</p>
+<blockquote>
+<p><em>«Как гарантировать, что заказ сохранился в PostgreSQL и одновременно событие гарантированно улетело в Kafka?»</em></p>
+</blockquote>
+<h3>Проблема двойной записи (Dual Write Problem):</h3>
+<ul>
+<li>Если сначала отправить в Kafka, а БД упадет с ошибкой $\to$ в Kafka улетит событие о несуществующем заказе (Фантом).</li>
+<li>Если сначала закоммитить в БД, а Kafka будет недоступна или сервис упадет $\to$ заказ создан, но склад и оплата о нем никогда не узнают.</li>
+</ul>
+<pre><code class="language-mermaid">graph TD
+    subgraph Атомарная транзакция БД
+        App[Сервис Заказов] --&gt;|1. BEGIN TRANSACTION| DB[(PostgreSQL / MySQL)]
+        App --&gt;|2. INSERT INTO orders| DB
+        App --&gt;|3. INSERT INTO outbox_events| DB
+        App --&gt;|4. COMMIT TRANSACTION| DB
+    end
+
+    DB --&gt;|5. CDC / Polling| OutboxReader[Outbox Publisher / Debezium]
+    OutboxReader --&gt;|6. Отправка в Kafka| KafkaTopic[(Kafka: store.orders)]
+    OutboxReader --&gt;|7. Пометка sent=true| DB
+</code></pre>
+<h3>Как работает Transactional Outbox:</h3>
+<ol>
+<li>В базе данных приложения создается служебная таблица <code>outbox_events</code>.</li>
+<li>Сохранение бизнес-сущности (<code>orders</code>) и события (<code>outbox_events</code>) происходит <strong>в одной неделимой ACID-транзакции базы данных</strong>. Либо сохраняется и то, и другое, либо ничего.</li>
+<li>Отдельный фоновый процесс (или CDC-движок, например Debezium) вычитывает неотправленные записи из <code>outbox_events</code> и надежно отправляет их в топик Kafka с <code>acks=all</code>.</li>
+</ol>
+<hr>
+<h2>3. Ключевые метрики мониторинга в Продакшене</h2>
+<table>
+<thead>
+<tr>
+<th align="left">Метрика</th>
+<th align="left">Где смотреть</th>
+<th align="left">Что означает</th>
+<th align="left">Критичность</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>Consumer Lag</strong></td>
+<td align="left">AKHQ / Grafana</td>
+<td align="left">Количество невычитанных сообщений в топике</td>
+<td align="left">🔴 Высокая (если растет — консьюмеры не справляются)</td>
+</tr>
+<tr>
+<td align="left"><strong>UnderReplicatedPartitions</strong></td>
+<td align="left">JMX / Prometheus</td>
+<td align="left">Число партиций, у которых реплик меньше, чем <code>replication-factor</code></td>
+<td align="left">🔴 Критическая (упал один из брокеров кластера)</td>
+</tr>
+<tr>
+<td align="left"><strong>OfflinePartitionsCount</strong></td>
+<td align="left">JMX / Prometheus</td>
+<td align="left">Число партиций, у которых нет живого Лидера</td>
+<td align="left">💀 Катастрофа (чтение и запись в топик остановлены)</td>
+</tr>
+<tr>
+<td align="left"><strong>BytesInPerSec / BytesOutPerSec</strong></td>
+<td align="left">AKHQ / JMX</td>
+<td align="left">Входящий и исходящий сетевой трафик кластера</td>
+<td align="left">🟡 Мониторинг пропускной способности сети</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>4. Финальный лабораторный проект: «Микросервисный пайплайн интернет-магазина»</h2>
+<p>Построим законченную событийно-ориентированную систему из 3 компонентов:</p>
+<pre><code class="language-mermaid">graph TD
+    P["🛒 Order Creator (order_generator.py)<br/><b>Генератор заказов</b>"] --&gt;|"1. Публикует событие заказа (JSON)"| T1[("📦 Топик: store.orders<br/>(3 партиции)")]
+    T1 --&gt;|"2. Вычитывает заказ и списывает оплату"| PaySvc["💳 Payment &amp; Warehouse Service (payment_warehouse_service.py)<br/><b>Обработка платежей и резерв на складе</b>"]
+    PaySvc --&gt;|"3. Публикует статус транзакции"| T2[("🔔 Топик: store.notifications<br/>(3 партиции)")]
+    T2 --&gt;|"4. Читает статус и оповещает клиента"| NotifSvc["📱 Customer Notification Service (notification_service.py)<br/><b>Сервис SMS / Email уведомлений</b>"]
+</code></pre>
+<h3>Структура проекта:</h3>
+<p>Файлы проекта расположены в папке: <code>labs/05_ecommerce_project/</code>:</p>
+<ol>
+<li><code>order_generator.py</code> — генерирует поток заказов клиентов в топик <code>store.orders</code>.</li>
+<li><code>payment_warehouse_service.py</code> — консьюмер, который обрабатывает заказы, валидирует суммы и отправляет события в <code>store.notifications</code>.</li>
+<li><code>notification_service.py</code> — консьюмер, выводящий SMS/Email клиенту о статусе заказа.</li>
+</ol>
+<h3>Запуск и тестирование:</h3>
+<ol>
+<li><p><strong>Терминал 1 (Сервис уведомлений):</strong></p>
+<pre><code class="language-bash">python labs/05_ecommerce_project/notification_service.py
+</code></pre>
+</li>
+<li><p><strong>Терминал 2 (Сервис платежей и склада):</strong></p>
+<pre><code class="language-bash">python labs/05_ecommerce_project/payment_warehouse_service.py
+</code></pre>
+</li>
+<li><p><strong>Терминал 3 (Генератор заказов):</strong></p>
+<pre><code class="language-bash">python labs/05_ecommerce_project/order_generator.py
+</code></pre>
+</li>
+<li><p><strong>Проверка в AKHQ:</strong></p>
+<ul>
+<li>Откройте <code>http://localhost:8080</code>.</li>
+<li>Посмотрите на появление топиков <code>store.orders</code> и <code>store.notifications</code>.</li>
+<li>Проверьте консьюмер-группы <code>payment-service-group</code> и <code>notification-service-group</code>.</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li><p><strong>Что произойдет, если в кластере из 3 брокеров (<code>replication-factor=3</code>, <code>min.insync.replicas=2</code>) отключится один брокер? Сможет ли продюсер с <code>acks=all</code> продолжить запись?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Да, сможет.</strong> В кластере останется 2 живые реплики в ISR. Поскольку <code>min.insync.replicas=2</code>, минимальное требование выполнено, и брокер продолжит успешно принимать и подтверждать сообщения без задержек. Но если упадет второй брокер (останется 1), запись будет отклонена с ошибкой <code>NotEnoughReplicasException</code>.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+<li><p><strong>Почему нельзя отправлять большие файлы (например, видео по 500 МБ) напрямую через тело сообщений в Kafka?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Kafka оптимизирована под миллионы мелких сообщений. Большие сообщения вызывают сильные скачки использования RAM в буферах продюсеров/брокеров (JVM Garbage Collection паузы), замедляют репликацию между брокерами и забивают сетевую карту. Для больших файлов используют паттерн <strong>Claim Check</strong>: файл загружают в S3/MinIO, а в Kafka передают легковесный JSON со ссылкой на файл.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+<li><p><strong>В чем суть паттерна Transactional Outbox и какую проблему распределенных систем он решает?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Он решает «проблему двойной записи» (Dual Write) между локальной реляционной БД и брокером сообщений. Событие сохраняется в служебную таблицу <code>outbox</code> в той же ACID-транзакции, что и бизнес-сущность. Затем фоновый процесс надежно передает его в Kafka. Это гарантирует 100% согласованность данных.</p>
+      </div>
+    </div>
+  </div>
+</div></li>
+</ol>
+<hr>
+<h2>🎓 Поздравляем с завершением курса!</h2>
+<p>Вы прошли путь от базовых понятий брокеров сообщений до полноценного проектирования распределенных событийно-ориентированных систем на Apache Kafka:</p>
+<ul>
+<li>✅ Поняли устройство партиций, оффсетов и консьюмер-групп.</li>
+<li>✅ Развернули кластер Kafka KRaft и AKHQ в Docker.</li>
+<li>✅ Овладели консольными утилитами Kafka CLI.</li>
+<li>✅ Изучили дисковое хранилище, сегменты, батчинг и заголовки.</li>
+<li>✅ Написали реальный асинхронный микросервисный конвейер на Python.</li>
+<li>✅ Узнали правила безопасной эксплуатации в продакшене.</li>
+</ul>
+<p>💡 <strong>Удачи в создании высоконагруженных и надежных систем!</strong></p>

@@ -1,0 +1,200 @@
+<h1>Модуль 1: Введение в брокеры сообщений и событийную архитектуру</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Понять, почему возникла потребность в брокерах сообщений, чем Apache Kafka принципиально отличается от классических очередей (RabbitMQ, ActiveMQ) и почему именно Kafka стала стандартом в Highload и Big Data.</p>
+</blockquote>
+<hr>
+<h2>1. Проблема тесной связанности (Tight Coupling)</h2>
+<p>Представьте классический интернет-магазин. Когда покупатель нажимает кнопку <strong>«Оформить заказ»</strong>, монолитной системе нужно сделать сразу несколько действий:</p>
+<ol>
+<li>Записать заказ в базу данных.</li>
+<li>Списать деньги через платёжный шлюз.</li>
+<li>Отправить чек в фискальную службу.</li>
+<li>Отправить SMS и Email покупателю.</li>
+<li>Отправить уведомление на склад для сборки.</li>
+<li>Отправить данные в аналитическую систему (DWH / ClickHouse).</li>
+<li>Обновить остатки товаров в витрине.</li>
+</ol>
+<h3>С синхронным подходом (REST / gRPC / Прямые вызовы):</h3>
+<p>Если сервис отправки SMS завис или упал, <strong>весь процесс создания заказа падает с ошибкой 500</strong>, либо пользователь ждёт 15 секунд ответа страницы. Если мы хотим подключить ещё одну систему (например, систему рекомендаций), нам нужно переписывать код основного сервиса заказов.</p>
+<pre><code class="language-mermaid">graph TD
+    User([Пользователь]) --&gt;|POST /order| OrderService[Сервис Заказов]
+    OrderService --&gt;|Синхронно| DB[(База Данных)]
+    OrderService --&gt;|Синхронно| Payment[Платёжный шлюз]
+    OrderService --&gt;|Синхронно ❌ Ошибка!| SMS[SMS сервис]
+    OrderService --&gt;|Синхронно| Warehouse[Склад]
+    OrderService --&gt;|Синхронно| Analytics[Аналитика]
+</code></pre>
+<hr>
+<h2>2. Переход к событийной архитектуре (Event-Driven Architecture)</h2>
+<p>Вместо того чтобы сервис заказов сам вызывал десятки других сервисов, он просто публикует <strong>событие (Event)</strong>:</p>
+<blockquote>
+<p><em>&quot;Заказ №1042 создан на сумму 5 000 руб.&quot;</em></p>
+</blockquote>
+<p>Ему всё равно, кто и когда прочитает это событие. Все остальные сервисы (Склад, SMS, Платёжка, Аналитика) <strong>подписываются</strong> на поток событий и обрабатывают их в своём собственном темпе.</p>
+<pre><code class="language-mermaid">graph LR
+    OrderService[Сервис Заказов] --&gt;|1. Публикует событие| Kafka((Apache Kafka))
+    Kafka --&gt;|2. Асинхронно читает| Payment[Платёжный сервис]
+    Kafka --&gt;|2. Асинхронно читает| SMS[SMS уведомления]
+    Kafka --&gt;|2. Асинхронно читает| Warehouse[Склад]
+    Kafka --&gt;|2. Асинхронно читает| Analytics[Аналитика]
+</code></pre>
+<p><strong>Преимущества такого подхода:</strong></p>
+<ul>
+<li>🛡️ <strong>Отказоустойчивость (Resilience):</strong> Если SMS-сервис упал на 30 минут, сообщения никуда не пропадут. Сервис поднимется и дочитает события с того места, где остановился.</li>
+<li>⚡ <strong>Высокая скорость (Performance):</strong> Сервис заказов отвечает клиенту мгновенно (за 2–5 мс).</li>
+<li>🧩 <strong>Слабая связанность (Decoupling):</strong> Добавление нового сервиса (например, антифрод-системы) не требует изменения ни единой строчки в сервисе заказов.</li>
+</ul>
+<hr>
+<h2>3. В чём отличие Kafka от классических очередей (RabbitMQ, ActiveMQ)?</h2>
+<p>Многие ошибочно считают Kafka «просто еще одной очередью сообщений». Однако архитектурно Kafka — это не очередь, а <strong>распределённый лог коммитов (Distributed Append-Only Commit Log)</strong>.</p>
+<p><img src="courses/kafka/assets/kafka_vs_queue.jpg" alt="Kafka vs Traditional Message Queue"></p>
+<h3>Сравнительная таблица</h3>
+<table>
+<thead>
+<tr>
+<th align="left">Характеристика</th>
+<th align="left">Классическая очередь (RabbitMQ / ActiveMQ)</th>
+<th align="left">Apache Kafka</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>Модель данных</strong></td>
+<td align="left">Очередь сообщений (Queue)</td>
+<td align="left">Распределенный неизменяемый лог (Commit Log)</td>
+</tr>
+<tr>
+<td align="left"><strong>Удаление сообщений</strong></td>
+<td align="left">Сообщение <strong>удаляется сразу</strong> после подтверждения консьюмером (Ack)</td>
+<td align="left">Сообщения <strong>хранятся на диске</strong> заданное время (дни, месяцы) независимо от чтения</td>
+</tr>
+<tr>
+<td align="left"><strong>Количество подписчиков</strong></td>
+<td align="left">Одно сообщение из очереди обычно забирает один рабочий (Worker)</td>
+<td align="left">Десятки независимых сервисов могут читать одни и те же данные со своей скоростью</td>
+</tr>
+<tr>
+<td align="left"><strong>Перемотка назад (Replay)</strong></td>
+<td align="left">❌ Невозможна (данные удалены)</td>
+<td align="left">✅ Можно перемотать оффсет на 3 дня назад и переобработать всю историю событий</td>
+</tr>
+<tr>
+<td align="left"><strong>Пропускная способность</strong></td>
+<td align="left">Десятки тысяч сообщений/сек</td>
+<td align="left"><strong>Миллионы сообщений в секунду</strong> (за счёт sequential disk I/O и zero-copy)</td>
+</tr>
+<tr>
+<td align="left"><strong>Умный брокер / Глупый клиент?</strong></td>
+<td align="left">Брокер умный (следит за доставкой каждого сообщения)</td>
+<td align="left">Брокер простой и быстрый; клиент сам хранит свой указатель (Offset)</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>4. История появления Kafka</h2>
+<p>Apache Kafka была создана компанией <strong>LinkedIn</strong> в 2010 году (авторы: Джей Крепс, Неха Нархид, Джун Рао). 
+LinkedIn столкнулся с проблемой: сотни внутренних сервисов (логирование, трекинг активности пользователей, граф связей, метрики) генерировали миллиарды событий в сутки. Существовавшие брокеры (ActiveMQ, RabbitMQ) не выдерживали такой объем и падали из-за накладных расходов на поддержание состояния каждого сообщения в памяти.</p>
+<p>Авторы вдохновились устройством журналов транзакций (WAL) в базах данных и создали систему, которая:</p>
+<ol>
+<li>Пишет данные последовательно в конец файла на диск (Sequential Disk Write).</li>
+<li>Названа в честь писателя Франца Кафки, потому что система оптимизирована под «непрерывное ведение записей» (optimized for writing).</li>
+<li>Была передана в Open Source в Apache Software Foundation в 2011 году.</li>
+</ol>
+<hr>
+<h2>5. Где применяется Kafka в реальном мире?</h2>
+<ul>
+<li>🛒 <strong>E-commerce и Ритейл (Ozon, Wildberries, Amazon):</strong> обработка заказов, обновление остатков, логистика.</li>
+<li>🏦 <strong>Банки и Финтех (Тинькофф, Сбер, Revolut):</strong> транзакции, антифрод, оповещения, процессинг платежей.</li>
+<li>🚕 <strong>Такси и Доставка (Яндекс Go, Uber):</strong> передача геопозиции миллионов водителей в реальном времени.</li>
+<li>📊 <strong>Мониторинг и Observability:</strong> сбор логов со всех серверов компании в реальном времени (ELK / ClickHouse / Grafana Loki).</li>
+<li>🔄 <strong>CDC (Change Data Capture):</strong> репликация изменений из PostgreSQL/MySQL в поисковый движок Elasticsearch или аналитическое хранилище.</li>
+</ul>
+<hr>
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li><p><strong>Что произойдет с сообщением в RabbitMQ после того, как воркер успешно его обработал и отправил <code>ack</code>? А что произойдет в Kafka?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <ul>
+<li><strong>В RabbitMQ:</strong> Сообщение будет <strong>немедленно удалено из очереди</strong>. Другие сервисы уже не смогут прочитать это же сообщение.</li>
+<li><strong>В Kafka:</strong> Сообщение <strong>останется на диске</strong> в неизменном виде. Брокер лишь запомнит, что данный консьюмер сдвинул свой указатель (оффсет). Любой другой сервис (или этот же сервис при перемотке оффсета) сможет прочитать это сообщение повторно в течение всего срока хранения (<code>retention.ms</code>).
+      </div>
+    </div>
+  </div>
+</div></li>
+</ul>
+</li>
+<li><p><strong>Представьте, что в вашем сервисе обнаружен баг, из-за которого за вчерашний день неправильно посчитались скидки. Как модель хранения Kafka позволяет исправить эту ситуацию?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Благодаря неизменяемому распределенному логу вы можете:</p>
+<ol>
+<li>Исправить баг в коде сервиса.</li>
+<li>С помощью утилиты <code>kafka-consumer-groups.sh --reset-offsets</code> отмотать оффсет консьюмер-группы на 24 часа назад (или на указанную дату).</li>
+<li>Запустить сервис заново — он перечитает и пересчитает все вчерашние заказы с уже исправленной логикой скидок.
+      </div>
+    </div>
+  </div>
+</div></li>
+</ol>
+</li>
+<li><p><strong>Почему брокеры классических очередей тратят больше ресурсов процессора и памяти на каждого подписчика, чем Kafka?</strong></p>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>В классических очередях брокер хранит состояние каждого сообщения в оперативной памяти (доставлено / ожидает / acked) и для каждого нового подписчика создает отдельную копию очереди. В Kafka все подписчики читают один и тот же файл на диске через <code>sendfile</code> (Zero-Copy), а брокер хранит только одно число на группу — текущий оффсет.</p>
+      </div>
+    </div>
+  </div>
+</div></li>
+</ol>
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/kafka/02_kafka_core_architecture">Модулю 2: Фундаментальная архитектура Apache Kafka</a>, где мы разберем Топики, Партиции, Оффсеты, Продьюсеров, Консьюмеров и Репликацию!</p>
