@@ -121,7 +121,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function loadArticlesIndex() {
     try {
-      const response = await fetch('articles/index.json');
+      const response = await fetch(`articles/index.json?t=${Date.now()}`);
       if (!response.ok) throw new Error('Failed to load articles index');
       articlesData = await response.json();
       renderArticlesFeed();
@@ -139,7 +139,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function loadCoursesIndex() {
     try {
-      const response = await fetch('courses/index.json');
+      const response = await fetch(`courses/index.json?t=${Date.now()}`);
       if (!response.ok) throw new Error('Failed to load courses index');
       coursesData = await response.json();
     } catch (err) {
@@ -285,7 +285,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       const codeEl = blocksToConvert[i];
       const preEl = codeEl.closest('pre');
       if (!preEl || !preEl.parentNode) continue;
-      const rawDiagram = codeEl.textContent.trim();
+      let rawDiagram = codeEl.textContent.trim();
+      rawDiagram = rawDiagram.replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
       const uniqueId = 'mermaid_' + Math.random().toString(36).substring(2, 9) + '_' + i;
 
       const wrapper = document.createElement('div');
@@ -326,7 +327,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
 
     try {
-      const contentRes = await fetch(`articles/${slug}/content.html`);
+      const contentRes = await fetch(`articles/${slug}/content.html?t=${Date.now()}`);
       if (!contentRes.ok) throw new Error('Could not load article content');
       const bodyHtml = await contentRes.text();
 
@@ -348,13 +349,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
       `;
 
+      // 1. Render Mermaid diagrams first
+      await renderMermaidDiagrams(articleDetailContent);
+
+      // 2. Trigger Highlight.js for remaining code blocks
       if (window.hljs) {
         document.querySelectorAll('#articleDetailContent pre code').forEach((el) => {
-          window.hljs.highlightElement(el);
+          if (!el.classList.contains('language-mermaid')) {
+            window.hljs.highlightElement(el);
+          }
         });
       }
 
-      await renderMermaidDiagrams(articleDetailContent);
       attachSelfCheckHandlers(articleDetailContent);
 
       document.querySelectorAll('#articleDetailContent a[href^="#"]').forEach((anchor) => {
@@ -488,7 +494,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Load course manifest if needed
     if (!currentCourseManifest || currentCourseManifest.slug !== courseSlug) {
       try {
-        const res = await fetch(`courses/${courseSlug}/course.json`);
+        const res = await fetch(`courses/${courseSlug}/course.json?t=${Date.now()}`);
         if (!res.ok) throw new Error('Could not load course manifest');
         currentCourseManifest = await res.json();
       } catch (e) {
@@ -537,23 +543,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
 
     try {
-      const moduleRes = await fetch(`courses/${courseSlug}/modules/${currentModule.slug}.html`);
+      const moduleRes = await fetch(`courses/${courseSlug}/modules/${currentModule.slug}.html?t=${Date.now()}`);
       if (!moduleRes.ok) throw new Error(`Could not load module HTML for ${currentModule.slug}`);
       const moduleHtml = await moduleRes.text();
 
       courseModuleContent.innerHTML = moduleHtml;
 
-      // Trigger Highlight.js for code blocks
+      // 1. Render Mermaid diagrams first
+      await renderMermaidDiagrams(courseModuleContent);
+
+      // 2. Trigger Highlight.js for remaining code blocks
       if (window.hljs) {
         document.querySelectorAll('#courseModuleContent pre code').forEach((el) => {
-          window.hljs.highlightElement(el);
+          if (!el.classList.contains('language-mermaid')) {
+            window.hljs.highlightElement(el);
+          }
         });
       }
 
-      // Render Mermaid diagrams
-      await renderMermaidDiagrams(courseModuleContent);
-
-      // Attach self-check interactive Q&A handlers
+      // 3. Attach self-check interactive Q&A handlers
       attachSelfCheckHandlers(courseModuleContent);
 
     } catch (err) {
