@@ -102,15 +102,15 @@ docker exec -it kafka-broker /opt/kafka/bin/kafka-run-class.sh kafka.tools.DumpL
 </thead>
 <tbody><tr>
 <td align="left"><code>acks</code></td>
-<td align="left"><code>1</code></td>
+<td align="left"><code>&#39;all&#39;</code> (в 3.0+) / <code>1</code> (в старых)</td>
 <td align="left"><code>&#39;all&#39;</code></td>
 <td align="left">Подтверждение от Лидера + всех реплик ISR</td>
 </tr>
 <tr>
 <td align="left"><code>enable.idempotence</code></td>
-<td align="left"><code>false</code> (в старых)</td>
+<td align="left"><code>true</code> (в 3.0+) / <code>false</code> (в старых)</td>
 <td align="left"><code>True</code></td>
-<td align="left">Защита от дубликатов при сетевых повторах</td>
+<td align="left">Защита от дубликатов при сетевых повторах (Retries)</td>
 </tr>
 <tr>
 <td align="left"><code>compression.type</code></td>
