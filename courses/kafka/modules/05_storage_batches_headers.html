@@ -47,17 +47,17 @@
 <h3>2. Компактизация лога (<code>cleanup.policy=compact</code>)</h3>
 <p>Применяется, когда в топике хранится текущее состояние сущности (например, профиль пользователя, текущий баланс счета, таблица в БД).</p>
 <pre><code class="language-mermaid">graph TD
-    subgraph До Компактизации
-        M1[&quot;Offset 0 | Key: user_1 | Val: Name=Alex&quot;]
-        M2[&quot;Offset 1 | Key: user_2 | Val: Name=Bob&quot;]
-        M3[&quot;Offset 2 | Key: user_1 | Val: Name=Alexander&quot;]
-        M4[&quot;Offset 3 | Key: user_3 | Val: Name=Charlie&quot;]
-        M5[&quot;Offset 4 | Key: user_2 | Val: Name=Bobby&quot;]
+    subgraph BeforeCompaction["До Компактизации"]
+        M1["Offset 0 | Key: user_1 | Val: Name=Alex"]
+        M2["Offset 1 | Key: user_2 | Val: Name=Bob"]
+        M3["Offset 2 | Key: user_1 | Val: Name=Alexander"]
+        M4["Offset 3 | Key: user_3 | Val: Name=Charlie"]
+        M5["Offset 4 | Key: user_2 | Val: Name=Bobby"]
     end
-    subgraph После Компактизации
-        C1[&quot;Offset 2 | Key: user_1 | Val: Name=Alexander&quot;]
-        C2[&quot;Offset 3 | Key: user_3 | Val: Name=Charlie&quot;]
-        C3[&quot;Offset 4 | Key: user_2 | Val: Name=Bobby&quot;]
+    subgraph AfterCompaction["После Компактизации"]
+        C1["Offset 2 | Key: user_1 | Val: Name=Alexander"]
+        C2["Offset 3 | Key: user_3 | Val: Name=Charlie"]
+        C3["Offset 4 | Key: user_2 | Val: Name=Bobby"]
     end
 </code></pre>
 <ul>
@@ -68,10 +68,10 @@
 <h2>5. Батчинг (Batching) и Сжатие (Compression)</h2>
 <p>Отправлять каждое сообщение по сети отдельным HTTP/TCP пакетом неэффективно. Продьюсер Kafka группирует сообщения в <strong>пачки (Батчи)</strong> перед отправкой на брокер.</p>
 <pre><code class="language-mermaid">graph LR
-    App[Приложение] --&gt;|Send msg 1| Buffer[Буфер в памяти]
-    App --&gt;|Send msg 2| Buffer
-    App --&gt;|Send msg 3| Buffer
-    Buffer --&gt;|linger.ms = 10ms ИЛИ batch.size = 32KB| BatchSend[Сжатый пакет по TCP] --&gt; Broker[(Kafka Broker)]
+    App["Приложение"] --&gt;|"Send msg 1"| Buffer["Буфер в памяти"]
+    App --&gt;|"Send msg 2"| Buffer
+    App --&gt;|"Send msg 3"| Buffer
+    Buffer --&gt;|"linger.ms = 10ms ИЛИ batch.size = 32KB"| BatchSend["Сжатый пакет по TCP"] --&gt; Broker[("Kafka Broker")]
 </code></pre>
 <h3>Ключевые параметры продюсера:</h3>
 <ol>

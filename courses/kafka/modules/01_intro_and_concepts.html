@@ -17,12 +17,12 @@
 <h3>С синхронным подходом (REST / gRPC / Прямые вызовы):</h3>
 <p>Если сервис отправки SMS завис или упал, <strong>весь процесс создания заказа падает с ошибкой 500</strong>, либо пользователь ждёт 15 секунд ответа страницы. Если мы хотим подключить ещё одну систему (например, систему рекомендаций), нам нужно переписывать код основного сервиса заказов.</p>
 <pre><code class="language-mermaid">graph TD
-    User([Пользователь]) --&gt;|POST /order| OrderService[Сервис Заказов]
-    OrderService --&gt;|Синхронно| DB[(База Данных)]
-    OrderService --&gt;|Синхронно| Payment[Платёжный шлюз]
-    OrderService --&gt;|Синхронно ❌ Ошибка!| SMS[SMS сервис]
-    OrderService --&gt;|Синхронно| Warehouse[Склад]
-    OrderService --&gt;|Синхронно| Analytics[Аналитика]
+    User["Пользователь"] --&gt;|"POST /order"| OrderService["Сервис Заказов"]
+    OrderService --&gt;|"Синхронно"| DB[("База Данных")]
+    OrderService --&gt;|"Синхронно"| Payment["Платёжный шлюз"]
+    OrderService --&gt;|"Синхронно: Ошибка"| SMS["SMS сервис"]
+    OrderService --&gt;|"Синхронно"| Warehouse["Склад"]
+    OrderService --&gt;|"Синхронно"| Analytics["Аналитика"]
 </code></pre>
 <hr>
 <h2>2. Переход к событийной архитектуре (Event-Driven Architecture)</h2>
@@ -32,11 +32,11 @@
 </blockquote>
 <p>Сервису заказов всё равно, кто, как и когда прочитает это событие. Все остальные сервисы (Склад, SMS, Платёжка, Аналитика) независимо <strong>подписываются</strong> на поток событий и вычитывают их в своём собственном темпе по <strong>Pull-модели</strong> (консьюмер сам запрашивает порцию данных, когда готов к обработке).</p>
 <pre><code class="language-mermaid">graph LR
-    OrderService[Сервис Заказов] --&gt;|1. Публикует событие| Kafka((Apache Kafka))
-    Kafka --&gt;|2. Читает событие (Pull)| Payment[Платёжный сервис]
-    Kafka --&gt;|2. Читает событие (Pull)| SMS[SMS уведомления]
-    Kafka --&gt;|2. Читает событие (Pull)| Warehouse[Склад]
-    Kafka --&gt;|2. Читает событие (Pull)| Analytics[Аналитика]
+    OrderService["Сервис Заказов"] --&gt;|"1. Публикует событие"| Kafka[("Apache Kafka")]
+    Kafka --&gt;|"2. Читает событие (Pull)"| Payment["Платёжный сервис"]
+    Kafka --&gt;|"2. Читает событие (Pull)"| SMS["SMS уведомления"]
+    Kafka --&gt;|"2. Читает событие (Pull)"| Warehouse["Склад"]
+    Kafka --&gt;|"2. Читает событие (Pull)"| Analytics["Аналитика"]
 </code></pre>
 <p><strong>Преимущества такого подхода:</strong></p>
 <ul>

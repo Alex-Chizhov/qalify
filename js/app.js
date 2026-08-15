@@ -284,23 +284,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     for (let i = 0; i < blocksToConvert.length; i++) {
       const codeEl = blocksToConvert[i];
       const preEl = codeEl.closest('pre');
+      if (!preEl || !preEl.parentNode) continue;
       const rawDiagram = codeEl.textContent.trim();
+      const uniqueId = 'mermaid_' + Math.random().toString(36).substring(2, 9) + '_' + i;
 
       const wrapper = document.createElement('div');
       wrapper.className = 'mermaid-diagram';
-      wrapper.innerHTML = `<div class="mermaid">${rawDiagram}</div>`;
 
-      if (preEl && preEl.parentNode) {
+      try {
+        const { svg } = await window.mermaid.render(uniqueId, rawDiagram);
+        wrapper.innerHTML = svg;
         preEl.parentNode.replaceChild(wrapper, preEl);
+      } catch (renderErr) {
+        console.warn('Mermaid individual render error:', renderErr);
+        const tempEl = document.getElementById(uniqueId);
+        if (tempEl) tempEl.remove();
+        const tempD = document.getElementById('d' + uniqueId);
+        if (tempD) tempD.remove();
       }
-    }
-
-    try {
-      await window.mermaid.run({
-        nodes: container.querySelectorAll('.mermaid')
-      });
-    } catch (err) {
-      console.warn('Mermaid render warning:', err);
     }
   }
 

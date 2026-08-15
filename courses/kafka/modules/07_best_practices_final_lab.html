@@ -76,16 +76,16 @@
 <li>Если сначала закоммитить в БД, а Kafka будет недоступна или сервис упадет $\to$ заказ создан, но склад и оплата о нем никогда не узнают.</li>
 </ul>
 <pre><code class="language-mermaid">graph TD
-    subgraph Атомарная транзакция БД
-        App[Сервис Заказов] --&gt;|1. BEGIN TRANSACTION| DB[(PostgreSQL / MySQL)]
-        App --&gt;|2. INSERT INTO orders| DB
-        App --&gt;|3. INSERT INTO outbox_events| DB
-        App --&gt;|4. COMMIT TRANSACTION| DB
+    subgraph Tx["Атомарная транзакция БД"]
+        App["Сервис Заказов"] --&gt;|"1. BEGIN TRANSACTION"| DB[("PostgreSQL / MySQL")]
+        App --&gt;|"2. INSERT INTO orders"| DB
+        App --&gt;|"3. INSERT INTO outbox_events"| DB
+        App --&gt;|"4. COMMIT TRANSACTION"| DB
     end
 
-    DB --&gt;|5. CDC / Polling| OutboxReader[Outbox Publisher / Debezium]
-    OutboxReader --&gt;|6. Отправка в Kafka| KafkaTopic[(Kafka: store.orders)]
-    OutboxReader --&gt;|7. Пометка sent=true| DB
+    DB --&gt;|"5. CDC / Polling"| OutboxReader["Outbox Publisher / Debezium"]
+    OutboxReader --&gt;|"6. Отправка в Kafka"| KafkaTopic[("Kafka: store.orders")]
+    OutboxReader --&gt;|"7. Пометка sent=true"| DB
 </code></pre>
 <h3>Как работает Transactional Outbox:</h3>
 <ol>

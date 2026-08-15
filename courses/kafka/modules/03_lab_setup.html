@@ -15,13 +15,13 @@
 </li>
 </ul>
 <pre><code class="language-mermaid">graph TD
-    subgraph Host OS (Ваш Компьютер)
-        Browser[Браузер: http://localhost:8080] --&gt;|HTTP| AKHQ
-        ClientApp[Python / CLI Скрипты] --&gt;|PLAINTEXT: 9092| Kafka
+    subgraph HostOS["Host OS (Ваш Компьютер)"]
+        Browser["Браузер: http://localhost:8080"] --&gt;|"HTTP"| AKHQ["AKHQ Web UI"]
+        ClientApp["Python / CLI Скрипты"] --&gt;|"PLAINTEXT: 9092"| KafkaBroker["Kafka Broker"]
     end
 
-    subgraph Docker Network
-        AKHQ[AKHQ Web UI :8080] --&gt;|INTERNAL: 29092| Kafka[Kafka KRaft Broker :9092, :29092]
+    subgraph DockerNet["Docker Network"]
+        AKHQ --&gt;|"INTERNAL: 29092"| KafkaInternal["Kafka KRaft Broker :9092, :29092"]
     end
 </code></pre>
 <hr>

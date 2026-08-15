@@ -141,10 +141,10 @@ finally:
 <h2>4. Паттерн Dead Letter Queue (DLQ)</h2>
 <p>Что произойдет, если в топик <code>orders</code> попадет «ядовитое» сообщение (Poison Pill) — например, битый JSON (<code>{invalid_json...</code>), который консьюмер не может распарсить?</p>
 <pre><code class="language-mermaid">graph LR
-    subgraph Проблема без DLQ
-        P[(Топик Orders)] --&gt;|Битый JSON| BadConsumer[Консьюмер]
-        BadConsumer --&gt;|Ошибка парсинга| BadConsumer
-        BadConsumer -.-&gt;|Оффсет не коммитится, цикл завис!| BadConsumer
+    subgraph NoDLQ["Проблема без DLQ"]
+        P[("Топик Orders")] --&gt;|"Битый JSON"| BadConsumer["Консьюмер"]
+        BadConsumer --&gt;|"Ошибка парсинга"| BadConsumer
+        BadConsumer -.-&gt;|"Оффсет не коммитится, цикл завис!"| BadConsumer
     end
 </code></pre>
 <p>Если оффсет не закоммитить, консьюмер будет падать и перезапускаться бесконечно, и вся очередь встанет!</p>
@@ -156,11 +156,11 @@ finally:
 <li>Инженеры могут исследовать сообщения в DLQ топике через AKHQ и исправить проблему.</li>
 </ol>
 <pre><code class="language-mermaid">graph TD
-    KafkaMain[(Топик: orders)] --&gt;|Читает сообщение| Consumer[Order Consumer]
-    Consumer --&gt;|Валидный JSON| Success[Бизнес-логика + Коммит]
-    Consumer --&gt;|Битый JSON / Сбой| DLQ_Producer[DLQ Handler]
-    DLQ_Producer --&gt;|Пересылает с хедером x-error-reason| KafkaDLQ[(Топик: orders.DLQ)]
-    DLQ_Producer --&gt;|Коммитит оффсет в orders| KafkaMain
+    KafkaMain[("Топик: orders")] --&gt;|"Читает сообщение"| Consumer["Order Consumer"]
+    Consumer --&gt;|"Валидный JSON"| Success["Бизнес-логика + Коммит"]
+    Consumer --&gt;|"Битый JSON / Сбой"| DLQ_Producer["DLQ Handler"]
+    DLQ_Producer --&gt;|"Пересылает с хедером x-error-reason"| KafkaDLQ[("Топик: orders.DLQ")]
+    DLQ_Producer --&gt;|"Коммитит оффсет в orders"| KafkaMain
 </code></pre>
 <hr>
 <h2>5. Контракты данных и Schema Registry (Avro / Protobuf)</h2>
@@ -173,10 +173,10 @@ finally:
 <li>Десять независимых консьюмеров других команд падают с ошибкой <code>KeyError: &#39;user_id&#39;</code>. Пайплайн встал.</li>
 </ol>
 <pre><code class="language-mermaid">graph LR
-    Producer[Producer Service] --&gt;|1. Регистрирует схему v2| SR[Confluent Schema Registry]
-    Producer --&gt;|2. Отправляет бинарный Avro + Schema ID: 42| Kafka[(Kafka Topic)]
-    Kafka --&gt;|3. Читает бинарные данные| Consumer[Consumer Service]
-    Consumer --&gt;|4. Запрашивает схему по ID: 42| SR
+    Producer["Producer Service"] --&gt;|"1. Регистрирует схему v2"| SR["Confluent Schema Registry"]
+    Producer --&gt;|"2. Отправляет бинарный Avro + Schema ID: 42"| Kafka[("Kafka Topic")]
+    Kafka --&gt;|"3. Читает бинарные данные"| Consumer["Consumer Service"]
+    Consumer --&gt;|"4. Запрашивает схему по ID: 42"| SR
 </code></pre>
 <h3>Как решает проблему Schema Registry?</h3>
 <p><strong>Schema Registry</strong> — это отдельный легковесный сервис, хранящий реестр версий схем (обычно в форматах <strong>Apache Avro</strong>, <strong>Protobuf</strong> или <strong>JSON Schema</strong>):</p>

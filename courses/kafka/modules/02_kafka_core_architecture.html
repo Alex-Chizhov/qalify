@@ -74,10 +74,10 @@
 <h2>4. Продьюсер (Producer) и Маршрутизация по ключу</h2>
 <p>Продьюсер — это приложение, которое создает и отправляет сообщения в топик.</p>
 <pre><code class="language-mermaid">graph LR
-    Producer[Продьюсер] --&gt;|Ключ: user_101| Partitioner{Партиционер}
-    Partitioner --&gt;|hash % 3 = 0| P0[(Partition 0)]
-    Partitioner --&gt;|hash % 3 = 1| P1[(Partition 1)]
-    Partitioner --&gt;|hash % 3 = 2| P2[(Partition 2)]
+    Producer["Продьюсер"] --&gt;|"Ключ: user_101"| Partitioner{"Партиционер"}
+    Partitioner --&gt;|"hash % 3 = 0"| P0[("Partition 0")]
+    Partitioner --&gt;|"hash % 3 = 1"| P1[("Partition 1")]
+    Partitioner --&gt;|"hash % 3 = 2"| P2[("Partition 2")]
 </code></pre>
 <h3>Как выбирается партиция для записи?</h3>
 <ol>
