@@ -32,11 +32,11 @@
 </blockquote>
 <p>Сервису заказов всё равно, кто, как и когда прочитает это событие. Все остальные сервисы (Склад, SMS, Платёжка, Аналитика) независимо <strong>подписываются</strong> на поток событий и вычитывают их в своём собственном темпе по <strong>Pull-модели</strong> (консьюмер сам запрашивает порцию данных, когда готов к обработке).</p>
 <pre><code class="language-mermaid">graph LR
-    OrderService[Сервис Заказов] --&gt;|1. Публикует событие (Push)| Kafka((Apache Kafka))
-    Kafka &lt;-.--|2. Опрашивает и читает (Pull)| Payment[Платёжный сервис]
-    Kafka &lt;-.--|2. Опрашивает и читает (Pull)| SMS[SMS уведомления]
-    Kafka &lt;-.--|2. Опрашивает и читает (Pull)| Warehouse[Склад]
-    Kafka &lt;-.--|2. Опрашивает и читает (Pull)| Analytics[Аналитика]
+    OrderService[Сервис Заказов] --&gt;|1. Публикует событие| Kafka((Apache Kafka))
+    Kafka --&gt;|2. Читает событие (Pull)| Payment[Платёжный сервис]
+    Kafka --&gt;|2. Читает событие (Pull)| SMS[SMS уведомления]
+    Kafka --&gt;|2. Читает событие (Pull)| Warehouse[Склад]
+    Kafka --&gt;|2. Читает событие (Pull)| Analytics[Аналитика]
 </code></pre>
 <p><strong>Преимущества такого подхода:</strong></p>
 <ul>
