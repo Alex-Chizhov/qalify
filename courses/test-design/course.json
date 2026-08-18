@@ -1,0 +1,96 @@
+{
+  "id": 1,
+  "slug": "test-design",
+  "title": "Техники тест-дизайна: Практика для QA-инженеров",
+  "subtitle": "Интерактивный практический курс с примерами из реальных проектов, упражнениями и самопроверкой",
+  "description": "Изучите ключевые техники проектирования тестов: классы эквивалентности, граничные значения, таблицы решений, диаграммы состояний, Pairwise, Use Cases и эвристики с практическими заданиями на составление тест-кейсов.",
+  "image": "assets/images/courses/test-design-course-cover.png",
+  "author": {
+    "name": "Алексей Чижов",
+    "role": "Fullstack QA Automation Engineer",
+    "avatar": "assets/images/alex_photo.png"
+  },
+  "modules": [
+    {
+      "id": 1,
+      "number": "01",
+      "slug": "01_intro_and_fundamentals",
+      "title": "Введение в тест-дизайн и основы тестирования",
+      "readTime": "30 мин",
+      "type": "Теория & Основы",
+      "hasQuiz": true
+    },
+    {
+      "id": 2,
+      "number": "02",
+      "slug": "02_equivalence_partitioning",
+      "title": "Эквивалентное разделение (Equivalence Partitioning)",
+      "readTime": "35 мин",
+      "type": "Базовая техника",
+      "hasQuiz": true
+    },
+    {
+      "id": 3,
+      "number": "03",
+      "slug": "03_boundary_value_analysis",
+      "title": "Анализ граничных значений (Boundary Value Analysis)",
+      "readTime": "40 мин",
+      "type": "Базовая техника",
+      "hasQuiz": true
+    },
+    {
+      "id": 4,
+      "number": "04",
+      "slug": "04_decision_tables",
+      "title": "Таблицы принятия решений (Decision Table Testing)",
+      "readTime": "45 мин",
+      "type": "Комбинаторная логика",
+      "hasQuiz": true
+    },
+    {
+      "id": 5,
+      "number": "05",
+      "slug": "05_state_transition_testing",
+      "title": "Тестирование переходов состояний (State Transition)",
+      "readTime": "45 мин",
+      "type": "Поведенческая техника",
+      "hasQuiz": true
+    },
+    {
+      "id": 6,
+      "number": "06",
+      "slug": "06_pairwise_testing",
+      "title": "Попарное тестирование (Pairwise & Combinatorial)",
+      "readTime": "40 мин",
+      "type": "Оптимизация тестов",
+      "hasQuiz": true
+    },
+    {
+      "id": 7,
+      "number": "07",
+      "slug": "07_use_case_and_user_story",
+      "title": "Тестирование сценариев использования (Use Case Testing)",
+      "readTime": "35 мин",
+      "type": "Бизнес-сценарии",
+      "hasQuiz": true
+    },
+    {
+      "id": 8,
+      "number": "08",
+      "slug": "08_experience_based_and_heuristics",
+      "title": "Опытные техники и эвристики (Error Guessing, SFDIPOT)",
+      "readTime": "35 мин",
+      "type": "Исследования & Эвристики",
+      "hasQuiz": true
+    },
+    {
+      "id": 9,
+      "number": "09",
+      "slug": "09_final_project_and_cheatsheet",
+      "title": "Итоговый сквозной проект и Экспресс-шпаргалка",
+      "readTime": "50 мин",
+      "type": "Сквозной проект & Шпаргалка",
+      "hasQuiz": true
+    }
+  ]
+}

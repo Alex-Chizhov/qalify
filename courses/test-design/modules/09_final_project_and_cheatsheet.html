@@ -1,0 +1,295 @@
+<h1>Модуль 9: Итоговый сквозной проект и Экспресс-шпаргалка</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Закрепить все полученные знания на практике, выполнив комплексный сквозной тест-дизайн реального сервиса «Бронирование столиков в ресторане с депозитом и кешбэком», получить сводную шпаргалку по всем техникам для повседневной работы и успешно завершить курс!</p>
+</blockquote>
+<hr>
+
+<h2>1. Алгоритм выбора техники тест-дизайна</h2>
+<p>Используйте эту блок-схему при анализе любой новой функциональности или фичи на проекте:</p>
+
+<pre><code class="language-mermaid">graph TD
+    Start["Задача: Протестировать новую фичу / модуль"] --&gt; Q1{"Что представляет собой логика?"}
+
+    Q1 --&gt;|"Числовые или строковые поля ввода, диапазоны"| T1["1. EP + BVA<br/>(Классы эквивалентности + Границы)"]
+    Q1 --&gt;|"Сложные ветвления, скидки, комбинации if-else"| T2["2. Decision Tables<br/>(Таблицы принятия решений)"]
+    Q1 --&gt;|"Объект с жизненным циклом и статусами"| T3["3. State Transition<br/>(Переходы состояний)"]
+    Q1 --&gt;|"Множество фильтров, настроек, кросс-платформа"| T4["4. Pairwise Testing<br/>(Попарное тестирование)"]
+    Q1 --&gt;|"Сквозной пользовательский путь и E2E сценарий"| T5["5. Use Case Testing<br/>(Сценарии использования)"]
+
+    T1 --&gt; Check["Обязательный финальный шаг:"]
+    T2 --&gt; Check
+    T3 --&gt; Check
+    T4 --&gt; Check
+    T5 --&gt; Check
+
+    Check --&gt; T6["6. Error Guessing &amp; SFDIPOT<br/>(Стресс-кейсы, гонки данных, сеть, уязвимости)"]
+</code></pre>
+
+<hr>
+
+<h2>2. Экспресс-шпаргалка по техникам тест-дизайна (Cheat Sheet)</h2>
+
+<table>
+<thead>
+<tr>
+<th align="left">Техника</th>
+<th align="left">Когда применять</th>
+<th align="left">Ключевая формула / Правило</th>
+<th align="left">Главная ошибка новичка</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Equivalence Partitioning (EP)</strong></td>
+<td align="left">Любые поля ввода (числа, строки, списки, форматы)</td>
+<td align="left">1 представитель из класса. <strong>Правило изоляции:</strong> в негативном тесте только 1 невалидное поле!</td>
+<td align="left">Маскирование дефектов (отправка всех невалидных полей разом).</td>
+</tr>
+<tr>
+<td align="left"><strong>Boundary Value Analysis (BVA)</strong></td>
+<td align="left">Поля с числовыми или строковыми лимитами</td>
+<td align="left"><strong>2-point:</strong> $Min, Min-1, Max, Max+1$.<br><strong>3-point:</strong> $Min-1, Min, Min+1, Max-1, Max, Max+1$.</td>
+<td align="left">Неправильный выбор шага $\Delta$ (например, шаг 1 вместо 0.01 для цен).</td>
+</tr>
+<tr>
+<td align="left"><strong>Decision Tables (Таблицы решений)</strong></td>
+<td align="left">Бизнес-правила со множеством условий (if/else)</td>
+<td align="left">Число правил $N = 2^k$. Минимизация правил с помощью «Don't Care» (<code>-</code>).</td>
+<td align="left">Пропуск противоречивых комбинаций в ТЗ.</td>
+</tr>
+<tr>
+<td align="left"><strong>State Transition (Переходы состояний)</strong></td>
+<td align="left">Заказы, тикеты, счета, сущности со статусами</td>
+<td align="left">Диаграмма состояний $\to$ Матрица $S \times E$. Покрытие 0-switch и 1-switch.</td>
+<td align="left">Игнорирование негативных переходов (попытка сменить статус в обход логики).</td>
+</tr>
+<tr>
+<td align="left"><strong>Pairwise Testing (Попарное)</strong></td>
+<td align="left">Фильтры, конфигураторы, кросс-браузерность</td>
+<td align="left">Каждая пара параметров тестируется $\ge 1$ раза. Правило 85/15. Утилита PICT.</td>
+<td align="left">Забыли указать логические ограничения (Constraints).</td>
+</tr>
+<tr>
+<td align="left"><strong>Use Case Testing (Сценарии)</strong></td>
+<td align="left">Сквозные бизнес-процессы (E2E)</td>
+<td align="left">Happy Path $\to$ Alternative Flows $\to$ Exception Flows $\to$ Postconditions.</td>
+<td align="left">Проверка только визуального UI без проверки базы данных и брокеров.</td>
+</tr>
+<tr>
+<td align="left"><strong>Error Guessing &amp; SFDIPOT</strong></td>
+<td align="left">Финальная полировка, корнер-кейсы</td>
+<td align="left">Мнемоника SFDIPOT, Session-Based Test Management (SBTM), Test Charters.</td>
+<td align="left">Бессистемный хаотичный кликинг без гипотез и фиксации.</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>🚀 Итоговый практический проект: «Сервис бронирования столиков в ресторане»</h2>
+<blockquote>
+<p><strong>Описание фичи:</strong> Вы ведущий QA-инженер в фудтех-сервисе. Команда разработала новый модуль онлайн-бронирования столиков с предоплатой депозита и кешбэком.</p>
+<p><strong>Спецификация требований:</strong></p>
+<ol>
+<li><strong>Количество гостей:</strong> от <code>1</code> до <code>12</code> человек.</li>
+<li><strong>Расчет обязательного депозита (Decision Table):</strong>
+  <ul>
+    <li>Если день недели — <code>Пятница/Суббота/Воскресенье (Выходной)</code> И количество гостей $\ge 5$ $\to$ депозит <strong>5 000 руб</strong>.</li>
+    <li>Если день недели — <code>Выходной</code>, но гостей $\le 4$ $\to$ депозит <strong>2 000 руб</strong>.</li>
+    <li>Если день недели — <code>Будний день (Пн-Чт)</code> $\to$ депозит <strong>0 руб (Без депозита)</strong> независимо от числа гостей.</li>
+  </ul>
+</li>
+<li><strong>Жизненный цикл брони (State Transition):</strong>
+  <ul>
+    <li>Бронь создается в статусе <code>AWAITING_PAYMENT</code> (если депозит &gt; 0, дается 15 минут на оплату) либо сразу переходит в <code>CONFIRMED</code> (если депозит 0 руб).</li>
+    <li>При успешной оплате $\to$ статус <code>CONFIRMED</code>. При таймауте 15 мин $\to$ <code>EXPIRED</code>.</li>
+    <li>Из <code>CONFIRMED</code> гость может отменить бронь не позднее чем за 2 часа до визита $\to$ <code>CANCELLED</code> (с полным возвратом депозита).</li>
+    <li>Когда гость приходит в ресторан и хостес сканирует QR-код $\to$ статус <code>COMPLETED</code> (гостю начисляется 10% кешбэк). Если гость не пришел $\to$ <code>NO_SHOW</code> (депозит сгорает).</li>
+  </ul>
+</li>
+<li><strong>Фильтры столиков (Pairwise):</strong>
+  <ul>
+    <li><strong>Зона (3):</strong> Основной зал, Веранда, VIP-комната.</li>
+    <li><strong>Тип посадки (3):</strong> У окна, В центре зала, У бара.</li>
+    <li><strong>Особенности (2):</strong> Для курящих (IQOS), Для некурящих.</li>
+    <li><em>Ограничение:</em> VIP-комната всегда «В центре зала» и только «Для некурящих».</li>
+  </ul>
+</li>
+</ol>
+<p><strong>Ваша задача:</strong></p>
+<ol>
+<li>Спроектируйте граничные тесты (BVA) для количества гостей.</li>
+<li>Постройте оптимизированную Таблицу решений для расчета депозита.</li>
+<li>Постройте граф состояний и матрицу переходов.</li>
+<li>Напишите модель параметров Pairwise.</li>
+<li>Опишите 3 ключевые проверки Error Guessing.</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонный разбор итогового проекта</div>
+      <div class="self-check-prompt">Нажмите, чтобы открыть эталонное решение всего проекта</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонный проект">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Полный эталонный комплект тестовой документации:</span>
+      </div>
+      <div class="answer-content">
+        <h3>1. BVA: Граничные значения для поля «Количество гостей» [1 .. 12]</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">ID</th>
+<th align="left">Входное значение</th>
+<th align="left">Тип проверки</th>
+<th align="left">Ожидаемый результат</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>TC-01</strong></td>
+<td align="left"><code>0</code> гостей</td>
+<td align="left">❌ Негативный (Min - 1)</td>
+<td align="left">Ошибка: «Минимальное количество гостей: 1»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-02</strong></td>
+<td align="left"><code>1</code> гость</td>
+<td align="left">✅ Позитивный (Min)</td>
+<td align="left">Успешный выбор столика на 1 персону</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-03</strong></td>
+<td align="left"><code>2</code> гостя</td>
+<td align="left">✅ Позитивный (Min + 1)</td>
+<td align="left">Успешный выбор столика на 2 персоны</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-04</strong></td>
+<td align="left"><code>11</code> гостей</td>
+<td align="left">✅ Позитивный (Max - 1)</td>
+<td align="left">Успешный выбор столика на большую компанию</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-05</strong></td>
+<td align="left"><code>12</code> гостей</td>
+<td align="left">✅ Позитивный (Max)</td>
+<td align="left">Успешный выбор (максимум для онлайн-брони)</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-06</strong></td>
+<td align="left"><code>13</code> гостей</td>
+<td align="left">❌ Негативный (Max + 1)</td>
+<td align="left">Сообщение: «Для компании более 12 человек свяжитесь с менеджером ресторана по телефону»</td>
+</tr>
+</tbody>
+</table>
+
+        <h3>2. Decision Table: Расчет суммы депозита</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">Условия / Действия</th>
+<th align="center">R1 (Выходной, компания)</th>
+<th align="center">R2 (Выходной, стандарт)</th>
+<th align="center">R3 (Будний день)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>C1: День недели Выходной (Пт-Вс)?</strong></td>
+<td align="center">Да</td>
+<td align="center">Да</td>
+<td align="center"><strong>Нет (Будни)</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>C2: Количество гостей $\ge 5$?</strong></td>
+<td align="center">Да (напр. 6)</td>
+<td align="center">Нет (напр. 3)</td>
+<td align="center"><strong>- (Не важно)</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>A1: Депозит 5 000 руб</strong></td>
+<td align="center">✅</td>
+<td align="center"></td>
+<td align="center"></td>
+</tr>
+<tr>
+<td align="left"><strong>A2: Депозит 2 000 руб</strong></td>
+<td align="center"></td>
+<td align="center">✅</td>
+<td align="center"></td>
+</tr>
+<tr>
+<td align="left"><strong>A3: Депозит 0 руб (Без депозита)</strong></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center">✅</td>
+</tr>
+</tbody>
+</table>
+
+        <h3>3. State Transition: Диаграмма и переходы</h3>
+        <pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; AWAITING_PAYMENT : Бронь с депозитом &gt; 0
+    [*] --&gt; CONFIRMED : Бронь без депозита (Будни)
+
+    AWAITING_PAYMENT --&gt; CONFIRMED : Оплата депозита в течение 15 мин
+    AWAITING_PAYMENT --&gt; EXPIRED : Истекло 15 минут без оплаты
+
+    CONFIRMED --&gt; CANCELLED : Отмена гостем (&gt; 2ч до визита, возврат депозита)
+    CONFIRMED --&gt; COMPLETED : Визит состоялся (скан QR, начисление кешбэка)
+    CONFIRMED --&gt; NO_SHOW : Гость не пришел (депозит списан)
+
+    CONFIRMED --&gt; [*]
+    CANCELLED --&gt; [*]
+    COMPLETED --&gt; [*]
+    EXPIRED --&gt; [*]
+    NO_SHOW --&gt; [*]
+</code></pre>
+
+        <h3>4. Pairwise: Модель параметров для Microsoft PICT</h3>
+        <pre><code class="language-plaintext">Zone:     Основной зал, Веранда, VIP-комната
+Position: У окна, В центре зала, У бара
+Smoking:  Для курящих, Для некурящих
+
+IF [Zone] = "VIP-комната" THEN [Position] = "В центре зала";
+IF [Zone] = "VIP-комната" THEN [Smoking] = "Для некурящих";
+IF [Zone] = "Веранда" THEN [Position] <> "У бара";
+</code></pre>
+
+        <h3>5. Error Guessing: Нестандартные проверки</h3>
+        <ol>
+          <li><strong>Параллельное бронирование одного столика (Race Condition):</strong> Два пользователя одновременно нажимают «Забронировать стол №5» на одну и ту же дату и время $\to$ стол должен заблокироваться только для первого, второй получает сообщение «Столик только что занят».</li>
+          <li><strong>Отмена брони ровно за 2 часа (Boundary on Time):</strong> Проверка отмены за 2 часа 1 минуту (успех + возврат) и за 1 час 59 минут (отмена без возврата депозита).</li>
+          <li><strong>Смена часовых поясов:</strong> Бронирование столика в ресторане Москвы пользователем, находящимся в часовом поясе Владивостока (UTC+10). Проверка отсутствия сдвига слота бронирования в базе данных.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+
+<h2>🎓 Поздравляем с завершением курса!</h2>
+<p>Вы освоили полный арсенал профессионального тест-дизайнера:</p>
+<ul>
+<li>✅ <strong>Эквивалентное разделение (EP):</strong> научились делить любые данные на классы и изолировать негативные тесты.</li>
+<li>✅ <strong>Анализ граничных значений (BVA):</strong> овладели 2-точечным и 3-точечным подходом и границами типов данных.</li>
+<li>✅ <strong>Таблицы решений (Decision Tables):</strong> умеете распутывать сложнейшие ветвления бизнес-правил и устранять пробелы в требованиях.</li>
+<li>✅ <strong>Переходы состояний (State Transition):</strong> моделируете системы со статусами и пресекаете несанкционированные переходы в API.</li>
+<li>✅ <strong>Попарное тестирование (Pairwise):</strong> оптимизируете гигантские матрицы комбинаций в 10–20 раз с помощью утилиты PICT.</li>
+<li>✅ <strong>Сценарии использования (Use Cases):</strong> проектируете сквозные пользовательские цепочки и BDD-сценарии.</li>
+<li>✅ <strong>Эвристики и Error Guessing:</strong> находите коварные баги с помощью мнемоники SFDIPOT, тест-чартеров и анализа рисков.</li>
+</ul>
+
+<p>💡 <strong>Применяйте эти техники в повседневной работе, повышайте надежность разрабатываемых продуктов и уверенно проходите технические собеседования!</strong></p>

@@ -1,0 +1,332 @@
+<h1>Модуль 1: Введение в тест-дизайн и основы тестирования</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Разобраться, почему тестирование «наобум» приводит к пропущенным багам и выгоранию, почему исчерпывающее тестирование невозможно, как техники тест-дизайна позволяют покрыть 95%+ рисков минимальным числом проверок и как выбирать подходящую технику под любую бизнес-задачу.</p>
+</blockquote>
+<hr>
+
+<h2>1. Что такое тест-дизайн и какую проблему он решает?</h2>
+<p>Каждый начинающий тестировщик сталкивается с иллюзией: <em>«Чтобы качественно протестировать фичу, нужно проверить вообще все возможные варианты ввода»</em>.</p>
+<p>Давайте посчитаем. Представьте простейшую форму регистрации клиента в банковском приложении, состоящую всего из 4 полей:</p>
+<ol>
+<li><strong>Возраст:</strong> целое число от <code>18</code> до <code>99</code> (82 допустимых значения).</li>
+<li><strong>Сумма первого депозита:</strong> от <code>1 000</code> до <code>500 000</code> руб. (500 000 значений).</li>
+<li><strong>Тип карты:</strong> <code>Дебетовая</code>, <code>Кредитная</code>, <code>Премиум</code>, <code>Виртуальная</code> (4 значения).</li>
+<li><strong>Способ подтверждения:</strong> <code>SMS-код</code>, <code>Push в приложении</code>, <code>Биометрия</code>, <code>Госуслуги</code> (4 значения).</li>
+</ol>
+<p>Чтобы проверить <strong>все возможные комбинации</strong> этих полей, потребуется:</p>
+<p>$$82 \times 500\,000 \times 4 \times 4 = 656\,000\,000 \text{ тестов!}$$</p>
+<p>Если на ручной ввод и проверку одного теста тратить всего <strong>10 секунд</strong>, один тестировщик будет выполнять этот набор тестов непрерывно в течение <strong>208 лет</strong>! Это явление называется <strong>комбинаторным взрывом (Combinatorial Explosion)</strong>.</p>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>💡 Первый принцип тестирования по ISTQB:</strong> <em>Исчерпывающее тестирование (Exhaustive Testing) невозможно!</em> За исключением тривиальных случаев, протестировать всё физически нереально. Вместо попытки проверить всё подряд задача QA-инженера — найти оптимальный набор проверок, который выявит максимум дефектов при минимуме затрат времени.
+</div>
+
+<p><strong>Тест-дизайн (Test Design)</strong> — это этап тестирования ПО, на котором на основе требований и тест-анализа проектируются конкретные тестовые сценарии (тест-кейсы и чек-листы) с использованием научно обоснованных правил и математических моделей для минимизации избыточности.</p>
+
+<hr>
+
+<h2>2. Место тест-дизайна в процессе разработки (STLC)</h2>
+<p>Тест-дизайн не происходит в вакууме. В жизненном цикле тестирования (STLC — Software Testing Life Cycle) он занимает центральное место между анализом требований и выполнением тестов:</p>
+
+<pre><code class="language-mermaid">graph TD
+    A["1. Анализ требований (Requirement Analysis)"] --&gt; B["2. Тест-анализ (Test Analysis: ЧТО тестировать?)"]
+    B --&gt; C["3. Тест-дизайн (Test Design: КАК тестировать?)"]
+    C --&gt; D["4. Разработка тестов (Test Implementation: Тест-кейсы, Чек-листы, Автотесты)"]
+    D --&gt; E["5. Выполнение тестов (Test Execution: Ручные прогоны, CI/CD)"]
+    E --&gt; F["6. Оценка результатов и закрытие (Test Closure &amp; Reporting)"]
+</code></pre>
+
+<h3>Разница между тест-анализом и тест-дизайном:</h3>
+<table>
+<thead>
+<tr>
+<th align="left">Критерий</th>
+<th align="left">Тест-анализ (Test Analysis)</th>
+<th align="left">Тест-дизайн (Test Design)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Главный вопрос</strong></td>
+<td align="left"><strong>«ЧТО мы должны протестировать?»</strong></td>
+<td align="left"><strong>«КАК эффективно построить проверки?»</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>Входные данные</strong></td>
+<td align="left">Спецификации (BRD, SRS), User Stories, API Swagger, макеты Figma</td>
+<td align="left">Тестовые базисы, логические условия, диаграммы, списки параметров</td>
+</tr>
+<tr>
+<td align="left"><strong>Деятельность</strong></td>
+<td align="left">Поиск нестыковок в требованиях, определение зон риска, выбор фичей</td>
+<td align="left">Применение техник (граничные значения, таблицы решений, графы переходов)</td>
+</tr>
+<tr>
+<td align="left"><strong>Результат</strong></td>
+<td align="left">Список объектов тестирования и критериев приемки (Acceptance Criteria)</td>
+<td align="left">Готовые тест-кейсы с точными входными данными и ожидаемыми результатами</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>3. Классификация техник тест-дизайна</h2>
+<p>Все техники тест-дизайна делятся на четыре большие категории в зависимости от того, на какую информацию опирается инженер:</p>
+
+<pre><code class="language-mermaid">graph TD
+    Root["Техники тест-дизайна"] --&gt; BB["1. Black-Box (Черный ящик / Спецификационные)"]
+    Root --&gt; WB["2. White-Box (Белый ящик / Структурные)"]
+    Root --&gt; GB["3. Gray-Box (Серый ящик / Архитектурные)"]
+    Root --&gt; EB["4. Experience-Based (Опытные / Эвристические)"]
+
+    BB --&gt; BB1["Эквивалентное разделение (EP)"]
+    BB --&gt; BB2["Граничные значения (BVA)"]
+    BB --&gt; BB3["Таблицы решений (Decision Tables)"]
+    BB --&gt; BB4["Диаграммы состояний (State Transition)"]
+    BB --&gt; BB5["Попарное тестирование (Pairwise)"]
+    BB --&gt; BB6["Сценарии использования (Use Case)"]
+
+    WB --&gt; WB1["Покрытие операторов (Statement Coverage)"]
+    WB --&gt; WB2["Покрытие ветвей (Branch Coverage)"]
+    WB --&gt; WB3["Покрытие условий (Condition/MC-DC)"]
+
+    EB --&gt; EB1["Предугадывание ошибок (Error Guessing)"]
+    EB --&gt; EB2["Исследовательское тестирование (Exploratory / SBTM)"]
+    EB --&gt; EB3["Мнемоники и эвристики (SFDIPOT)"]
+</code></pre>
+
+<h3>1. Черный ящик (Black-Box / Спецификационные техники)</h3>
+<ul>
+<li>Тестировщик <strong>не знает внутреннего устройства кода</strong>, структуры классов и алгоритмов.</li>
+<li>Тесты проектируются исключительно на основе входных данных, спецификаций (User Story, API Docs) и ожидаемого поведения системы.</li>
+<li><em>Ключевые техники:</em> Equivalence Partitioning, Boundary Value Analysis, Decision Table Testing, State Transition Testing, Pairwise Testing, Use Case Testing.</li>
+</ul>
+
+<h3>2. Белый ящик (White-Box / Структурные техники)</h3>
+<ul>
+<li>Тестировщик или разработчик <strong>видит исходный код программы</strong> и проектирует тесты так, чтобы исполнить определенные строки, ветки <code>if/else</code>, условия или циклы.</li>
+<li><em>Ключевые техники:</em> Statement Coverage, Branch/Decision Coverage, Modified Condition/Decision Coverage (MC/DC), Path Coverage.</li>
+</ul>
+
+<h3>3. Серый ящик (Gray-Box / Интеграционные техники)</h3>
+<ul>
+<li>Тестировщик знает архитектуру (структуру базы данных, очереди сообщений Kafka, микросервисы, таблицы PostgreSQL, схему кэширования в Redis), но тестирует систему через публичные интерфейсы (REST API, Web UI, Kafka Topics).</li>
+<li>Позволяет проверять корректность сохранения данных в БД, отправку событий в брокер и инвалидацию кэша.</li>
+</ul>
+
+<h3>4. Опытные и эвристические техники (Experience-Based)</h3>
+<ul>
+<li>Основаны на интуиции, знании типичных архитектурных уязвимостей, опыте предыдущих багов и мнемонических подсказках.</li>
+<li><em>Ключевые техники:</em> Error Guessing, Exploratory Testing (SBTM), Checklist-based Testing, Attacks &amp; SFDIPOT.</li>
+</ul>
+
+<hr>
+
+<h2>4. Экспресс-навигатор: Какую технику выбрать?</h2>
+<p>Когда перед вами стоит задача протестировать новую фичу или API эндпоинт, используйте эту шпаргалку для мгновенного подбора техники:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Характер тестируемой логики</th>
+<th align="left">Рекомендуемая техника</th>
+<th align="left">Типичные примеры в реальных проектах</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left">Поля ввода чисел, строк, дат, диапазонов, лимитов</td>
+<td align="left"><strong>EP + BVA</strong> (Эквивалентное разделение + Границы)</td>
+<td align="left">Поле возраста, сумма перевода, длина пароля, лимит товаров в корзине, пагинация <code>limit/offset</code></td>
+</tr>
+<tr>
+<td align="left">Сложные бизнес-правила с комбинациями условий (if/else)</td>
+<td align="left"><strong>Decision Table</strong> (Таблицы решений)</td>
+<td align="left">Расчет скидок, одобрение кредитной заявки, расчет стоимости доставки, система промокодов</td>
+</tr>
+<tr>
+<td align="left">Объект с жизненным циклом и последовательностью статусов</td>
+<td align="left"><strong>State Transition</strong> (Переходы состояний)</td>
+<td align="left">Статусы заказа (Создан $\to$ Оплачен $\to$ Доставлен), жизненный цикл банковской карты, тикет в техподдержке</td>
+</tr>
+<tr>
+<td align="left">Множество фильтров, настроек или параметров конфигурации</td>
+<td align="left"><strong>Pairwise Testing</strong> (Попарное тестирование)</td>
+<td align="left">Фильтры в интернет-магазине, конфигуратор тарифа связи, матрица окружений (ОС + Браузер + Разрешение)</td>
+</tr>
+<tr>
+<td align="left">Сквозные пользовательские сценарии и бизнес-процессы</td>
+<td align="left"><strong>Use Case Testing</strong> (Сценарии использования)</td>
+<td align="left">Покупка товара в 1 клик, оформление возврата, регистрация нового мерчанта, перевод через СБП</td>
+</tr>
+<tr>
+<td align="left">Нестандартные кейсы, гонки данных, спецсимволы, сбои сети</td>
+<td align="left"><strong>Error Guessing &amp; SFDIPOT</strong> (Эвристики и опыт)</td>
+<td align="left">Быстрый двойной клик по кнопке «Оплатить», эмодзи и XSS в имени, обрыв Wi-Fi во время транзакции</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Почему исчерпывающее тестирование невозможно даже для относительно простых форм?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Потому что при перемножении возможных значений каждого поля возникает <strong>комбинаторный взрыв</strong>. Даже для формы из 4–5 полей общее число уникальных комбинаций входных данных может достигать сотен миллионов и миллиардов. На их ручной или автоматический прогон уйдут годы времени и гигантские бюджеты. Поэтому цель тест-дизайна — выделить минимально достаточный набор тестов (с помощью классов эквивалентности, граничных значений, попарного тестирования), который покроет подавляющее большинство рисков.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>В чем главное отличие между тест-анализом и тест-дизайном?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Тест-анализ</strong> отвечает на вопрос <em>«ЧТО тестировать?»</em> (изучение требований, выявление функциональных областей, определение бизнес-рисков и критериев приемки).<br>
+<strong>Тест-дизайн</strong> отвечает на вопрос <em>«КАК тестировать?»</em> (выбор конкретных техник, выделение диапазонов, построение таблиц решений, матриц состояний и написание конкретных тест-кейсов с точными входными данными и ожидаемыми результатами).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Какую технику тест-дизайна целесообразно выбрать для проверки процесса изменения статусов доставки посылки в курьерской службе?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Тестирование переходов состояний (State Transition Testing).</strong> Посылка представляет собой сущность с выраженным жизненным циклом и дискретными состояниями (<code>Создана</code> $\to$ <code>Передана курьеру</code> $\to$ <code>В пути</code> $\to$ <code>Доставлена</code> / <code>Возврат</code>). Эта техника позволяет проверить как допустимые переходы между статусами, так и недопустимые (например, невозможность перевести статус из <code>Доставлена</code> обратно в <code>Создана</code>).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+
+<h2>✍️ Практическое задание на составление проверок</h2>
+<blockquote>
+<p><strong>Задание:</strong> Вам поручено протестировать модуль «Оформление курьерской доставки» в интернет-магазине. Требования к фиче:</p>
+<ol>
+<li><strong>Вес заказа:</strong> от <code>0.1</code> до <code>30.0</code> кг (дробное число с точностью до 0.1).</li>
+<li><strong>Расстояние доставки:</strong> от <code>1</code> до <code>100</code> км.</li>
+<li><strong>Скидка на доставку:</strong> если клиент имеет подписку <code>VIP</code> И сумма заказа $\ge$ 5 000 руб. $\to$ доставка бесплатная (0 руб). Если подписки нет, но сумма $\ge$ 10 000 руб $\to$ скидка 50%. В остальных случаях $\to$ полная стоимость.</li>
+<li><strong>Статусы заказа:</strong> <code>Новый</code> $\to$ <code>Собирается</code> $\to$ <code>Передан курьеру</code> $\to$ <code>Доставлен</code> (или <code>Отменен</code> на этапах до передачи курьеру).</li>
+</ol>
+<p><strong>Ваша задача:</strong></p>
+<ol>
+<li>Определите, какие техники тест-дизайна необходимо применить для каждого из 4 требований.</li>
+<li>Обоснуйте ваш выбор для каждого пункта.</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение и разбор задания</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить ваш ответ с эталоном</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонный ответ">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонная декомпозиция и выбор техник:</span>
+      </div>
+      <div class="answer-content">
+        <table>
+<thead>
+<tr>
+<th align="left">Требование</th>
+<th align="left">Выбранная техника тест-дизайна</th>
+<th align="left">Обоснование и целевые проверки</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>1. Вес заказа (0.1 – 30.0 кг)</strong></td>
+<td align="left"><strong>EP + BVA</strong> (Эквивалентное разделение + Граничные значения)</td>
+<td align="left">Это непрерывный числовой диапазон. Проверяем валидные классы (например, <code>15.0</code> кг), невалидные (<code>0.0</code>, <code>-1.0</code>, <code>30.1</code>, <code>abc</code>) и критические границы: <code>0.0</code>, <code>0.1</code>, <code>0.2</code>, <code>29.9</code>, <code>30.0</code>, <code>30.1</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>2. Расстояние доставки (1 – 100 км)</strong></td>
+<td align="left"><strong>EP + BVA</strong></td>
+<td align="left">Целочисленный диапазон. Граничные значения: <code>0</code>, <code>1</code>, <code>2</code>, <code>99</code>, <code>100</code>, <code>101</code> + класс отрицательных чисел и нечисловой ввод.</td>
+</tr>
+<tr>
+<td align="left"><strong>3. Расчет скидки на доставку</strong></td>
+<td align="left"><strong>Decision Table Testing</strong> (Таблицы решений)</td>
+<td align="left">Логика зависит от комбинации нескольких логических условий (VIP-статус: Да/Нет, Сумма заказа: &lt;5000, 5000–9999, $\ge$10000). Таблица решений гарантирует проверку всех ветвей бизнес-правил без дублирования.</td>
+</tr>
+<tr>
+<td align="left"><strong>4. Статусы заказа</strong></td>
+<td align="left"><strong>State Transition Testing</strong> (Переходы состояний)</td>
+<td align="left">Сущность имеет память состояний. Проверяем позитивные цепочки (<code>Новый</code> $\to$ <code>Собирается</code> $\to$ <code>Передан курьеру</code> $\to$ <code>Доставлен</code>), возможность отмены из статусов <code>Новый</code> и <code>Собирается</code>, и негативный переход (попытка отменить заказ в статусе <code>Передан курьеру</code> или <code>Доставлен</code>).</td>
+</tr>
+</tbody>
+</table>
+        <p>💡 <em>Дополнительно для сквозной проверки всего флоу оформления целесообразно применить <strong>Use Case Testing</strong> (Happy Path и отмена), а для нестандартных проверок — <strong>Error Guessing</strong> (разрыв связи во время оплаты, повторный клик по кнопке подтверждения).</em></p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/test-design/02_equivalence_partitioning">Модулю 2: Эквивалентное разделение (Equivalence Partitioning)</a>, где мы на реальных примерах разберем, как правильно выделять классы для чисел, строк, списков и API-запросов!</p>

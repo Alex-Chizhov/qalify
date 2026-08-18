@@ -1,0 +1,348 @@
+<h1>Модуль 6: Попарное тестирование (Pairwise &amp; Combinatorial)</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Научиться сокращать сотни и тысячи комбинаций параметров в 10–20 раз без потери качества с помощью техники попарного тестирования (Pairwise Testing), понять научное обоснование NIST (правило 85/15), освоить утилиту Microsoft PICT и научиться корректно задавать бизнес-ограничения (Constraints).</p>
+</blockquote>
+<hr>
+
+<h2>1. Проблема комбинаторного тупика</h2>
+<p>Представьте, что вам нужно протестировать фильтр поиска отелей со следующими параметрами:</p>
+<ul>
+<li><strong>Тип жилья (4):</strong> Отель, Апартаменты, Хостел, Вилла.</li>
+<li><strong>Количество звезд (5):</strong> 1★, 2★, 3★, 4★, 5★.</li>
+<li><strong>Питание (4):</strong> Без питания, Завтрак, Полупансион, Всё включено.</li>
+<li><strong>Оплата (3):</strong> Картой онлайн, При заселении, СБП.</li>
+<li><strong>Отмена брони (2):</strong> Бесплатная отмена, Невозвратный.</li>
+<li><strong>Бассейн (2):</strong> Есть, Нет.</li>
+</ul>
+<p>Полный перебор всех вариантов (Exhaustive Combinations):</p>
+<p>$$4 \times 5 \times 4 \times 3 \times 2 \times 2 = 960 \text{ тестов!}$$</p>
+<p>Проверить вручную 960 комбинаций физически невозможно. Если тестировать наугад — вы пропустите редкие сочетания. Решение дает математическая техника <strong>Pairwise Testing</strong>.</p>
+
+<hr>
+
+<h2>2. Научное обоснование: Исследование NIST (Правило 85/15)</h2>
+<p>В 2000-х годах Национальный институт стандартов и технологий США (<strong>NIST</strong>, исследователи D. Richard Kuhn и Wallace) проанализировали тысячи реальных багов в медицинском софте, браузерах, базах данных и операционных системах за 15 лет.</p>
+
+<pre><code class="language-mermaid">graph TD
+    Defects["Все комбинаторные дефекты ПО (100%)"] --&gt; D1["1 параметр (Single fault): ~65-70%<br/>(Обычные EP и BVA)"]
+    Defects --&gt; D2["2 параметра (2-way interaction): ~15-20%<br/>(Покрывается Pairwise!)"]
+    Defects --&gt; D3["3 параметра (3-way interaction): ~5-8%"]
+    Defects --&gt; D4["4+ параметров: &lt; 2% (Крайне редкие аномалии)"]
+</code></pre>
+
+<div class="tip-card" style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid var(--accent-emerald); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>💡 Главный вывод NIST:</strong> Подавляющее большинство багов (<strong>от 80% до 90%</strong>) вызываются взаимодействием <strong>не более чем ДВУХ параметров одновременно</strong>!<br>
+  <em>Пример 2-way бага:</em> «В браузере Safari при оплате через Apple Pay страница зависает» (Взаимодействие параметров <code>Браузер=Safari</code> и <code>Способ=ApplePay</code>, независимо от того, какой товар и доставка выбраны).
+</div>
+
+<p><strong>Суть Pairwise:</strong> Нам не нужно тестировать все 960 комбинаций. Достаточно составить такой компактный набор тестов, в котором <strong>каждая возможная пара значений любых двух параметров встретится хотя бы в одном тесте</strong>. Для нашего примера с отелями число тестов сократится с <strong>960 до всего ~24 тестов</strong> (в 40 раз!), сохранив ~90% эффективности обнаружения багов!</p>
+
+<hr>
+
+<h2>3. Инструменты генерации: Microsoft PICT</h2>
+<p>Самый популярный в индустрии бесплатный консольный инструмент от Microsoft — <strong>PICT (Pairwise Independent Combinatorial Testing)</strong>.</p>
+
+<h3>Пример моделирования кросс-браузерного тестирования:</h3>
+<p>Создается текстовый файл <code>model.txt</code>:</p>
+<pre><code class="language-plaintext"># Параметры и их допустимые значения
+OS:          Windows 11, macOS Sequoia, Ubuntu Linux, iOS 18, Android 15
+Browser:     Chrome, Safari, Firefox, Edge
+ScreenRes:   1920x1080, 2560x1440, Mobile-390x844
+Language:    Russian, English, German
+
+# Ограничения (Constraints):
+IF [OS] = "iOS 18" THEN [Browser] in {"Safari", "Chrome"};
+IF [OS] = "macOS Sequoia" THEN [Browser] <> "Edge";
+IF [OS] in {"iOS 18", "Android 15"} THEN [ScreenRes] = "Mobile-390x844";
+IF [OS] in {"Windows 11", "Ubuntu Linux"} THEN [Browser] <> "Safari";
+</code></pre>
+
+<p>Запуск в терминале:</p>
+<pre><code class="language-bash">pict model.txt &gt; tests.tsv
+</code></pre>
+<p>Утилита за доли секунды генерирует оптимальную матрицу из <strong>14–18 тест-кейсов</strong>, полностью покрывающих все попарные взаимодействия с учетом бизнес-ограничений!</p>
+
+<hr>
+
+<h2>4. Ручной пример составления таблицы Pairwise</h2>
+<p>Рассмотрим простейшую систему из 3 параметров по 2 значения в каждом (Полный перебор: $2^3 = 8$ тестов):</p>
+<ul>
+<li><strong>A:</strong> A1, A2</li>
+<li><strong>B:</strong> B1, B2</li>
+<li><strong>C:</strong> C1, C2</li>
+</ul>
+<p>Чтобы покрыть все пары (A-B, A-C, B-C), достаточно <strong>всего 4 тестов</strong>:</p>
+
+<table>
+<thead>
+<tr>
+<th align="center">Тест ID</th>
+<th align="center">Параметр A</th>
+<th align="center">Параметр B</th>
+<th align="center">Параметр C</th>
+<th align="left">Покрытые новые пары</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="center"><strong>TC-01</strong></td>
+<td align="center"><strong>A1</strong></td>
+<td align="center"><strong>B1</strong></td>
+<td align="center"><strong>C1</strong></td>
+<td align="left">(A1, B1), (A1, C1), (B1, C1)</td>
+</tr>
+<tr>
+<td align="center"><strong>TC-02</strong></td>
+<td align="center"><strong>A1</strong></td>
+<td align="center"><strong>B2</strong></td>
+<td align="center"><strong>C2</strong></td>
+<td align="left">(A1, B2), (A1, C2), (B2, C2)</td>
+</tr>
+<tr>
+<td align="center"><strong>TC-03</strong></td>
+<td align="center"><strong>A2</strong></td>
+<td align="center"><strong>B1</strong></td>
+<td align="center"><strong>C2</strong></td>
+<td align="left">(A2, B1), (A2, C2), (B1, C2)</td>
+</tr>
+<tr>
+<td align="center"><strong>TC-04</strong></td>
+<td align="center"><strong>A2</strong></td>
+<td align="center"><strong>B2</strong></td>
+<td align="center"><strong>C1</strong></td>
+<td align="left">(A2, B2), (A2, C1), (B2, C1)</td>
+</tr>
+</tbody>
+</table>
+
+<p>✅ Проверьте: любая комбинация (например, A2 и B1, или B2 и C1) присутствует в таблице!</p>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>В чем заключается главная идея попарного тестирования (Pairwise)?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Идея в том, чтобы вместо проверки всех возможных комбинаций всех параметров составить минимальный тестовый набор, в котором <strong>каждая возможная пара значений любых двух параметров протестирована хотя бы один раз</strong>. Это сокращает объем тестов в десятки и сотни раз, покрывая при этом до 85–90% потенциальных дефектов взаимодействия параметров.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Что такое ограничения (Constraints) в Pairwise и почему без них нельзя обойтись?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Ограничения (Constraints)</strong> — это логические правила, исключающие физически невозможные или запрещенные бизнес-логикой комбинации параметров (например, браузер Safari на ОС Windows, или выбор детского билета при типе пассажира «Пенсионер»). Без ограничений генератор сгенерирует невалидные тесты, которые невозможно будет воспроизвести в реальности.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Для каких задач Pairwise подходит идеально, а где его применять НЕ рекомендуется?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Идеально:</strong> Сложные фильтры в каталогах, конфигураторы тарифов и товаров, кроссплатформенное/кроссбраузерное тестирование, настройки профиля и формы с десятками независимых чекбоксов и селектов.<br>
+        <strong>НЕ рекомендуется:</strong> Критически важные финансовые формулы и расчеты налогов/кредитов, где каждая конкретная комбинация условий строго регламентирована законом (в таких случаях применяются Таблицы решений с полным покрытием).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+
+<h2>✍️ Практическое задание на составление проверок</h2>
+<blockquote>
+<p><strong>Задание:</strong> Спроектируйте модель и набор попарных тестов (Pairwise) для формы <strong>«Покупка билета на поезд»</strong>.</p>
+<p><strong>Параметры системы:</strong></p>
+<ol>
+<li><strong>Тип вагона (CarType):</strong> <code>Плацкарт</code>, <code>Купе</code>, <code>СВ</code>.</li>
+<li><strong>Тип полки (SeatType):</strong> <code>Нижняя</code>, <code>Верхняя</code>, <code>Боковая</code>.</li>
+<li><strong>Питание (Meal):</strong> <code>Включено</code>, <code>Без питания</code>.</li>
+<li><strong>Перевозка животных (Pets):</strong> <code>Да</code>, <code>Нет</code>.</li>
+</ol>
+<p><strong>Бизнес-ограничения:</strong></p>
+<ul>
+<li>В вагонах <code>СВ</code> и <code>Купе</code> <strong>нет боковых полок</strong> (боковые есть только в Плацкарте).</li>
+<li>В вагоне <code>СВ</code> <strong>нет верхних полок</strong> (только нижние).</li>
+</ul>
+<p><strong>Ваша задача:</strong></p>
+<ol>
+<li>Посчитайте количество тестов при полном переборе.</li>
+<li>Напишите модель и ограничения на языке PICT.</li>
+<li>Сформируйте оптимизированную таблицу попарных тест-кейсов.</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение и разбор задания</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить ваш ответ с эталоном</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонный ответ">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонная модель PICT и оптимизированный набор тестов:</span>
+      </div>
+      <div class="answer-content">
+        <p>1. <strong>Полный перебор:</strong> $3 \times 3 \times 2 \times 2 = 36$ тестов (без учета ограничений).</p>
+        
+        <h3>2. Модель PICT (model.txt)</h3>
+        <pre><code class="language-plaintext">CarType:  Плацкарт, Купе, СВ
+SeatType: Нижняя, Верхняя, Боковая
+Meal:     Включено, Без питания
+Pets:     Да, Нет
+
+IF [CarType] = "СВ" THEN [SeatType] = "Нижняя";
+IF [CarType] = "Купе" THEN [SeatType] <> "Боковая";
+</code></pre>
+
+        <h3>3. Оптимизированный попарный набор тест-кейсов (всего 8 тестов!)</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">ID</th>
+<th align="left">Тип вагона</th>
+<th align="left">Полка</th>
+<th align="left">Питание</th>
+<th align="left">Животные</th>
+<th align="left">Цель проверки</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>TC-PW-01</strong></td>
+<td align="left">Плацкарт</td>
+<td align="left">Боковая</td>
+<td align="left">Без питания</td>
+<td align="left">Да</td>
+<td align="left">Плацкарт + Боковая + Животное</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-PW-02</strong></td>
+<td align="left">Плацкарт</td>
+<td align="left">Верхняя</td>
+<td align="left">Включено</td>
+<td align="left">Нет</td>
+<td align="left">Плацкарт + Верхняя + Питание</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-PW-03</strong></td>
+<td align="left">Плацкарт</td>
+<td align="left">Нижняя</td>
+<td align="left">Включено</td>
+<td align="left">Да</td>
+<td align="left">Плацкарт + Нижняя + Питание + Животное</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-PW-04</strong></td>
+<td align="left">Купе</td>
+<td align="left">Верхняя</td>
+<td align="left">Без питания</td>
+<td align="left">Да</td>
+<td align="left">Купе + Верхняя + Животное</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-PW-05</strong></td>
+<td align="left">Купе</td>
+<td align="left">Нижняя</td>
+<td align="left">Включено</td>
+<td align="left">Нет</td>
+<td align="left">Купе + Нижняя + Питание</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-PW-06</strong></td>
+<td align="left">Купе</td>
+<td align="left">Нижняя</td>
+<td align="left">Без питания</td>
+<td align="left">Нет</td>
+<td align="left">Купе + Без питания + Без животных</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-PW-07</strong></td>
+<td align="left">СВ</td>
+<td align="left">Нижняя</td>
+<td align="left">Включено</td>
+<td align="left">Нет</td>
+<td align="left">СВ + Нижняя + Питание</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-PW-08</strong></td>
+<td align="left">СВ</td>
+<td align="left">Нижняя</td>
+<td align="left">Без питания</td>
+<td align="left">Да</td>
+<td align="left">СВ + Нижняя + Животное</td>
+</tr>
+</tbody>
+</table>
+        <p>💡 <em>Всего 8 тестов вместо 36 полностью закрыли все возможные попарные комбинации параметров!</em></p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/test-design/07_use_case_and_user_story">Модулю 7: Тестирование сценариев использования (Use Case Testing)</a>, где научимся проектировать сквозные бизнес-сценарии от лица пользователя!</p>

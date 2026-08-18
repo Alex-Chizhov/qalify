@@ -1,0 +1,483 @@
+<h1>Модуль 4: Таблицы принятия решений (Decision Table Testing)</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Освоить мощнейшую технику для тестирования сложной бизнес-логики со множеством ветвлений (if-else), научиться переводить запутанные текстовые требования в строгие матрицы решений ($2^n$), находить скрытые дыры в ТЗ и профессионально оптимизировать тест-паки методом «Don&#39;t Care».</p>
+</blockquote>
+<hr>
+
+<h2>1. Зачем нужны таблицы решений?</h2>
+<p>Когда вы тестируете отдельное поле (например, возраст) — достаточно EP и BVA. Но в реальных продуктах результат почти всегда зависит от <strong>комбинации нескольких факторов</strong>.</p>
+<p>Взгляните на типичный фрагмент требований интернет-магазина:</p>
+<blockquote>
+<p><em>«Бесплатная доставка предоставляется, если клиент имеет подписку Premium И сумма заказа от 3 000 руб., ЛИБО если у клиента день рождения И сумма заказа от 1 500 руб. При этом крупногабаритные товары доставляются бесплатно только при сумме от 10 000 руб независимо от подписки, кроме случаев специальной акции...»</em></p>
+</blockquote>
+<p>В таком тексте аналитики и разработчики регулярно допускают логические противоречия и упускают целые комбинации условий. <strong>Таблица принятия решений (Decision Table)</strong> позволяет визуализировать 100% комбинаций в виде строгой математической матрицы.</p>
+
+<hr>
+
+<h2>2. Анатомия таблицы решений</h2>
+<p>Таблица решений состоит из 4 основных зон:</p>
+
+<pre><code class="language-mermaid">graph TD
+    subgraph DT["Структура таблицы решений (Decision Table)"]
+        Cond["1. Условия (Conditions) — Входы системы"] --- Rules["3. Правила (Rules 1..N) — Комбинации T / F"]
+        Rules --- Act["2. Действия (Actions) — Выходы / Реакция"]
+    end
+</code></pre>
+
+<ol>
+<li><strong>Условия (Conditions / Causes):</strong> Входные переменные, параметры или флаги состояния (обычно булевы: <code>True / False</code> или <code>Да / Нет</code>).</li>
+<li><strong>Действия (Actions / Effects):</strong> Выходные результаты, изменения статусов, расчет сумм, показ сообщений.</li>
+<li><strong>Правила (Rules / Columns):</strong> Столбцы таблицы. Каждое правило представляет собой уникальную комбинацию входных условий и соответствующий набор действий.</li>
+</ol>
+
+<h3>Сколько правил должно быть в полной таблице?</h3>
+<p>Если все условия булевы (Да/Нет), общее число правил равно:</p>
+<p>$$N = 2^k$$</p>
+<p>где $k$ — количество условий.</p>
+<ul>
+<li>2 условия $\to 2^2 = 4$ правила;</li>
+<li>3 условия $\to 2^3 = 8$ правил;</li>
+<li>4 условия $\to 2^4 = 16$ правил.</li>
+</ul>
+
+<hr>
+
+<h2>3. Пошаговый алгоритм составления и оптимизации таблицы</h2>
+
+<h3>Кейс: Одобрение заявки на кредитную карту в онлайн-банке</h3>
+<p><strong>Требования:</strong></p>
+<ol>
+<li>Клиент должен быть гражданином РФ (<code>Условие 1</code>).</li>
+<li>Возраст клиента $\ge 21$ года (<code>Условие 2</code>).</li>
+<li>Ежемесячный подтвержденный доход $\ge 50\,000$ руб. (<code>Условие 3</code>).</li>
+</ol>
+<p><em>Правила банка:</em> Кредит одобряется только если все 3 условия выполнены. Если доход меньше 50 000 руб, но выполнены условия 1 и 2, предлагается дебетовая карта с овердрафтом. Если нарушено гражданство или возраст — отказ сразу.</p>
+
+<h3>Шаг 1. Построение полной таблицы ($2^3 = 8$ правил):</h3>
+<table>
+<thead>
+<tr>
+<th align="left">Блок</th>
+<th align="left">Условия и Действия</th>
+<th align="center">R1</th>
+<th align="center">R2</th>
+<th align="center">R3</th>
+<th align="center">R4</th>
+<th align="center">R5</th>
+<th align="center">R6</th>
+<th align="center">R7</th>
+<th align="center">R8</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Условие 1</strong></td>
+<td align="left">Гражданин РФ?</td>
+<td align="center">Да</td>
+<td align="center">Да</td>
+<td align="center">Да</td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+<td align="center">Нет</td>
+<td align="center">Нет</td>
+<td align="center">Нет</td>
+</tr>
+<tr>
+<td align="left"><strong>Условие 2</strong></td>
+<td align="left">Возраст $\ge 21$?</td>
+<td align="center">Да</td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+<td align="center">Нет</td>
+<td align="center">Да</td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+<td align="center">Нет</td>
+</tr>
+<tr>
+<td align="left"><strong>Условие 3</strong></td>
+<td align="left">Доход $\ge 50\,000$?</td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+</tr>
+<tr>
+<td align="left" colspan="10"><strong>--- ВЫХОДНЫЕ ДЕЙСТВИЯ (ACTIONS) ---</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>Действие 1</strong></td>
+<td align="left">Одобрить кредитную карту</td>
+<td align="center">✅</td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+</tr>
+<tr>
+<td align="left"><strong>Действие 2</strong></td>
+<td align="left">Предложить карту с овердрафтом</td>
+<td align="center"></td>
+<td align="center">✅</td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+</tr>
+<tr>
+<td align="left"><strong>Действие 3</strong></td>
+<td align="left">Отказ в кредитовании</td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center">✅</td>
+<td align="center">✅</td>
+<td align="center">✅</td>
+<td align="center">✅</td>
+<td align="center">✅</td>
+<td align="center">✅</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h3>Шаг 2. Минимизация и схлопывание правил (Символ «Don't Care» / <code>-</code>):</h3>
+<p>Обратите внимание на правила R5, R6, R7, R8: если клиент <strong>не гражданин РФ</strong> (Условие 1 = Нет), система выдает отказ независимо от возраста и дохода! Это значит, что условия 2 и 3 не влияют на результат, и все 4 правила можно схлопнуть в <strong>одно правило</strong> со значением <code>-</code> (Не важно):</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Элемент</th>
+<th align="left">Условия / Действия</th>
+<th align="center">R1</th>
+<th align="center">R2</th>
+<th align="center">R3-R4 (Схлопнуто)</th>
+<th align="center">R5-R8 (Схлопнуто)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>C1</strong></td>
+<td align="left">Гражданин РФ?</td>
+<td align="center">Да</td>
+<td align="center">Да</td>
+<td align="center">Да</td>
+<td align="center"><strong>Нет</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>C2</strong></td>
+<td align="left">Возраст $\ge 21$?</td>
+<td align="center">Да</td>
+<td align="center">Да</td>
+<td align="center"><strong>Нет</strong></td>
+<td align="center"><strong>- (Не важно)</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>C3</strong></td>
+<td align="left">Доход $\ge 50\,000$?</td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+<td align="center"><strong>- (Не важно)</strong></td>
+<td align="center"><strong>- (Не важно)</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>A1</strong></td>
+<td align="left">Одобрить кредитную карту</td>
+<td align="center">✅</td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+</tr>
+<tr>
+<td align="left"><strong>A2</strong></td>
+<td align="left">Предложить овердрафт</td>
+<td align="center"></td>
+<td align="center">✅</td>
+<td align="center"></td>
+<td align="center"></td>
+</tr>
+<tr>
+<td align="left"><strong>A3</strong></td>
+<td align="left">Отказ в кредитовании</td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center">✅</td>
+<td align="center">✅</td>
+</tr>
+</tbody>
+</table>
+
+<p>🎉 <strong>Результат:</strong> Вместо 8 избыточных тестов мы получили <strong>4 компактных и исчерпывающих тест-кейса</strong>, покрывающих 100% логики!</p>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Сколько правил будет содержать полная (несхлопнутая) таблица решений, если система имеет 4 независимых бинарных условия (Да/Нет)?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>16 правил.</strong> По формуле $N = 2^k$, при $k = 4$ получаем $2^4 = 2 \times 2 \times 2 \times 2 = 16$ уникальных комбинаций условий. После анализа таблицы часть из них может быть схлопнута (минимизирована) с помощью символа «Don&#39;t Care» (<code>-</code>).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Что означает символ дефиса («-» или N/A / Don't Care) в строке условия таблицы решений?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Символ «Don&#39;t Care» (<code>-</code>) означает, что значение данного условия (<code>Истина</code> или <code>Ложь</code>) <strong>не оказывает никакого влияния на конечный результат (Action)</strong> при текущих значениях остальных условий. Это позволяет объединить два или более похожих правил в одно, сокращая общее число необходимых тестов.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Какую пользу приносит составление таблицы решений на этапе анализа требований (до написания кода)?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Она позволяет выявить <strong>противоречия, белые пятна и неучтенные ветви логики в ТЗ</strong> еще до того, как разработчик начнет писать код. Когда тестировщик заполняет все ячейки таблицы, часто обнаруживается, что для определенных комбинаций условий аналитики вообще не описали ожидаемое поведение системы (например: «А что делать, если промокод применен, но товар уже со скидкой 90%?»).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+
+<h2>✍️ Практическое задание на составление тест-кейсов</h2>
+<blockquote>
+<p><strong>Задание:</strong> Спроектируйте таблицу решений и итоговые тест-кейсы для системы расчета кешбэка при покупке по банковской карте.</p>
+<p><strong>Бизнес-правила:</strong></p>
+<ol>
+<li><strong>Категория повышенного кешбэка:</strong> Да / Нет (если Да $\to$ базово 5%, если Нет $\to$ базово 1%).</li>
+<li><strong>Подписка «Банк Плюс»:</strong> Да / Нет (дает удвоение ставки кешбэка: 10% для повышенной и 2% для базовой).</li>
+<li><strong>Оплата через СБП / QR-код:</strong> Да / Нет (при оплате по СБП кешбэк НЕ начисляется вовсе — 0%, независимо от подписки и категории!).</li>
+</ol>
+<p><strong>Ваша задача:</strong></p>
+<ol>
+<li>Выпишите условия (Conditions) и действия (Actions).</li>
+<li>Составьте полную таблицу решений ($2^3 = 8$ правил).</li>
+<li>Оптимизируйте таблицу с помощью «Don't Care» (<code>-</code>).</li>
+<li>Напишите финальный список тест-кейсов.</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение и разбор задания</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить ваш ответ с эталоном</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонный ответ">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонная таблица решений и тест-кейсы:</span>
+      </div>
+      <div class="answer-content">
+        <h3>1. Оптимизированная таблица решений</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">Условия и Действия</th>
+<th align="center">R1 (Макс. кешбэк)</th>
+<th align="center">R2</th>
+<th align="center">R3</th>
+<th align="center">R4 (Базовый)</th>
+<th align="center">R5-R8 (СБП исключение)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>C1: Повышенная категория?</strong></td>
+<td align="center">Да</td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+<td align="center">Нет</td>
+<td align="center"><strong>- (Не важно)</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>C2: Подписка «Плюс»?</strong></td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+<td align="center">Да</td>
+<td align="center">Нет</td>
+<td align="center"><strong>- (Не важно)</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>C3: Оплата по СБП?</strong></td>
+<td align="center">Нет</td>
+<td align="center">Нет</td>
+<td align="center">Нет</td>
+<td align="center">Нет</td>
+<td align="center"><strong>Да</strong></td>
+</tr>
+<tr>
+<td align="left" colspan="6"><strong>--- ВЫХОДНЫЕ ДЕЙСТВИЯ (НАЧИСЛЕНИЕ КЕШБЭКА) ---</strong></td>
+</tr>
+<tr>
+<td align="left"><strong>A1: Кешбэк 10%</strong></td>
+<td align="center">✅</td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+</tr>
+<tr>
+<td align="left"><strong>A2: Кешбэк 5%</strong></td>
+<td align="center"></td>
+<td align="center">✅</td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+</tr>
+<tr>
+<td align="left"><strong>A3: Кешбэк 2%</strong></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center">✅</td>
+<td align="center"></td>
+<td align="center"></td>
+</tr>
+<tr>
+<td align="left"><strong>A4: Кешбэк 1%</strong></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center">✅</td>
+<td align="center"></td>
+</tr>
+<tr>
+<td align="left"><strong>A5: Кешбэк 0% (Не начисляется)</strong></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center"></td>
+<td align="center">✅</td>
+</tr>
+</tbody>
+</table>
+
+        <h3>2. Финальный комплект тест-кейсов</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">ID</th>
+<th align="left">Повышенная категория</th>
+<th align="left">Подписка «Плюс»</th>
+<th align="left">Способ оплаты</th>
+<th align="left">Ожидаемый процент кешбэка</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>TC-DT-01</strong></td>
+<td align="left">Да (например, «Рестораны»)</td>
+<td align="left">Да (Активна)</td>
+<td align="left">Картой онлайн / Терминал</td>
+<td align="left"><strong>10%</strong> (Повышенная категория с подпиской)</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-DT-02</strong></td>
+<td align="left">Да (например, «Рестораны»)</td>
+<td align="left">Нет (Отсутствует)</td>
+<td align="left">Картой онлайн / Терминал</td>
+<td align="left"><strong>5%</strong> (Повышенная категория без подписки)</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-DT-03</strong></td>
+<td align="left">Нет (Обычные покупки)</td>
+<td align="left">Да (Активна)</td>
+<td align="left">Картой онлайн / Терминал</td>
+<td align="left"><strong>2%</strong> (Базовые покупки с подпиской)</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-DT-04</strong></td>
+<td align="left">Нет (Обычные покупки)</td>
+<td align="left">Нет (Отсутствует)</td>
+<td align="left">Картой онлайн / Терминал</td>
+<td align="left"><strong>1%</strong> (Стандартный базовый кешбэк)</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-DT-05</strong></td>
+<td align="left">Да (Рестораны)</td>
+<td align="left">Да (Активна)</td>
+<td align="left"><strong>Оплата по QR / СБП</strong></td>
+<td align="left"><strong>0%</strong> (Оплата СБП блокирует начисление кешбэка)</td>
+</tr>
+</tbody>
+</table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/test-design/05_state_transition_testing">Модулю 5: Тестирование переходов состояний (State Transition Testing)</a>, где научимся проектировать тесты для сложных жизненных циклов заказов, тикетов и платежей!</p>

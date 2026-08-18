@@ -1,0 +1,267 @@
+<h1>Модуль 7: Тестирование сценариев использования (Use Case Testing)</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Освоить бизнес-ориентированный тест-дизайн на основе сценариев использования (Use Cases) и пользовательских историй (User Stories / BDD), научиться проектировать надежные сквозные сценарии (End-to-End), выделять Главный поток (Happy Path), Альтернативные ветвления и Обработку исключений.</p>
+</blockquote>
+<hr>
+
+<h2>1. Почему недостаточно тестировать только отдельные поля?</h2>
+<p>Вы можете идеально протестировать каждое отдельное поле формы с помощью EP и BVA, проверить каждую кнопку и выпадающий список. Но когда реальный пользователь попытается совершить покупку, система упадет, потому что <strong>интеграционная цепочка шагов была нарушена</strong>:</p>
+<ul>
+<li>Товар был добавлен в корзину, но на шаге оплаты резерв истек;</li>
+<li>Адрес доставки сохранился в одной кодировке, а курьерская служба ожидает другой формат;</li>
+<li>Деньги списались в шлюзе эквайринга, но вебхук не дошел до бэкенда заказов.</li>
+</ul>
+<p><strong>Тестирование сценариев использования (Use Case Testing)</strong> — это техника тест-дизайна «черного ящика», которая оценивает систему с точки зрения выполнения целостных бизнес-целей реальных пользователей (Акторов).</p>
+
+<hr>
+
+<h2>2. Анатомия сценария использования (Use Case)</h2>
+<p>Каждый качественный Use Case состоит из обязательных блоков:</p>
+
+<pre><code class="language-mermaid">graph TD
+    Actor["👤 Актор (Пользователь / Система)"] --&gt; Pre["1. Предусловия (Preconditions)"]
+    Pre --&gt; Happy["2. Основной поток (Happy Path)"]
+    Happy --&gt; Post["4. Постусловия (Postconditions)"]
+    
+    Happy -.-&gt; Alt["3. Альтернативные потоки (Alternative Flows)"]
+    Happy -.-&gt; Exc["3. Потоки исключений (Exception Flows)"]
+    
+    Alt --&gt; Post
+    Exc --&gt; PostFail["Постусловия ошибки (Rollback)"]
+</code></pre>
+
+<ol>
+<li><strong>Актор (Actor):</strong> Роль, взаимодействующая с системой (например: <em>«Авторизованный покупатель»</em>, <em>«Администратор магазина»</em>, <em>«Платежный шлюз»</em>).</li>
+<li><strong>Предусловия (Preconditions):</strong> Что должно быть истинно до начала сценария (пользователь залогинен, товар есть на складе в количестве $\ge 1$).</li>
+<li><strong>Основной поток (Main Success Scenario / Happy Path):</strong> Идеальная последовательность шагов от начала до успешного завершения цели без каких-либо ошибок.</li>
+<li><strong>Альтернативные потоки (Alternative Flows):</strong> Другие допустимые пути достижения той же цели (например: оплата бонусами вместо карты, доставка курьером вместо самовывоза).</li>
+<li><strong>Потоки исключений (Exception Flows):</strong> Ошибочные ситуации, при которых цель не может быть достигнута (нет денег на карте, сервер банка недоступен, сессия истекла).</li>
+<li><strong>Постусловия (Postconditions):</strong> Состояние системы после завершения (деньги списаны, чек отправлен в ОФД, остатки на складе уменьшены).</li>
+</ol>
+
+<hr>
+
+<h2>3. Формат BDD (Given / When / Then)</h2>
+<p>В современных Agile-командах сценарии часто описываются в формате <strong>BDD (Behavior-Driven Development / Gherkin)</strong>:</p>
+
+<pre><code class="language-gherkin">Сценарий: Успешная покупка товара в 1 клик через СБП
+  Given (Дано) Пользователь авторизован и находится в карточке товара "iPhone 16"
+    And Товар есть в наличии по цене 100 000 руб
+    And В профиле указан адрес по умолчанию "г. Москва, ул. Ленина, д. 1"
+  When (Когда) Пользователь нажимает кнопку "Купить в 1 клик"
+    And Выбирает способ оплаты "СБП" и подтверждает заказ
+    And Успешно совершает платеж в банковском приложении
+  Then (Тогда) Отображается экран "Заказ №1042 успешно оплачен"
+    And На email пользователя отправлен электронный чек
+    And Заказ отображается в личном кабинете со статусом "В обработке"
+</code></pre>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Чем альтернативный поток (Alternative Flow) отличается от потока исключения (Exception Flow)?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Альтернативный поток</strong> — это успешный, но не основной путь достижения бизнес-цели (например, оплата баллами программы лояльности вместо банковской карты или выбор самовывоза вместо доставки). Цель пользователя все равно достигается.<br>
+        <strong>Поток исключения</strong> — это сценарий сбоя или отказа, при котором основная бизнес-цель НЕ может быть выполнена (например: на карте недостаточно средств, товар закончился на складе, аккаунт заблокирован службой безопасности). Система должна корректно обработать ошибку и вернуть данные в исходное безопасное состояние (Rollback).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Почему постусловия (Postconditions) так важны при написании End-to-End тест-кейсов?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Потому что успешное отображение надписи на экране (UI) не гарантирует, что система отработала корректно под капотом. Постусловия фиксируют изменения состояния всей экосистемы: списание денег со счета в процессинге, уменьшение складского остатка в базе данных, отправку события в Apache Kafka, генерацию фискального чека и запись в аудит-лог. Если деньги списались, а чек не ушел в налоговую — это критический дефект.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Что такое интеграционный дефект и почему Use Case тестирование находит их лучше, чем модульные тесты?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Интеграционный дефект</strong> возникает на стыке двух или более взаимодействующих модулей/микросервисов из-за несовместимости форматов данных, рассинхронизации тайм-аутов, потери заголовков авторизации или гонки запросов. Модульные тесты изолируют каждый компонент с помощью моков (Mocks) и не видят реальной передачи данных по сети, тогда как Use Case тесты прогоняют сквозной процесс через всю цепочку реальных микросервисов.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+
+<h2>✍️ Практическое задание на составление проверок</h2>
+<blockquote>
+<p><strong>Задание:</strong> Спроектируйте полный комплект сценариев использования (Happy Path, Альтернативные потоки и Потоки исключений) для функции <strong>«Смена номера телефона в личном кабинете онлайн-банка»</strong>.</p>
+<p><strong>Бизнес-правила безопасности:</strong></p>
+<ol>
+<li>Пользователь запрашивает смену номера в настройках профиля.</li>
+<li>Система отправляет SMS с 6-значным кодом подтверждения на <strong>СТАРЫЙ номер</strong>.</li>
+<li>После ввода верного первого кода система запрашивает новый номер телефона и отправляет SMS с проверочным кодом на <strong>НОВЫЙ номер</strong>.</li>
+<li>После успешного ввода обоих кодов номер обновляется, текущая сессия завершается на всех остальных устройствах (Security Logout), а на старый и новый номер уходят информационные push-оповещения.</li>
+<li>Если код введен неверно 3 раза подряд — процесс блокируется на 24 часа.</li>
+</ol>
+<p><strong>Ваша задача:</strong></p>
+<ol>
+<li>Опишите Основной сценарий (Happy Path).</li>
+<li>Опишите минимум 2 Альтернативных / Исключительных сценария (Exception Flows).</li>
+<li>Сформируйте итоговый чек-лист проверок.</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение и разбор задания</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить ваш ответ с эталоном</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонный ответ">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонная спецификация сценариев использования:</span>
+      </div>
+      <div class="answer-content">
+        <h3>1. Сценарий 1: Основной поток (Happy Path)</h3>
+        <ul>
+          <li><strong>Предусловия:</strong> Пользователь залогинен в приложении. Текущий номер <code>+7 900 111-11-11</code> активен.</li>
+          <li><strong>Шаги:</strong>
+            <ol>
+              <li>Перейти в <em>Профиль $\to$ Безопасность $\to$ Изменить номер</em>.</li>
+              <li>Нажать кнопку «Получить код на текущий номер».</li>
+              <li>Ввести верный 6-значный SMS-код <code>123456</code> со старого номера.</li>
+              <li>Ввести новый номер <code>+7 900 222-22-22</code> и нажать «Продолжить».</li>
+              <li>Ввести верный SMS-код <code>654321</code>, пришедший на новый номер.</li>
+            </ol>
+          </li>
+          <li><strong>Постусловия:</strong>
+            <ul>
+              <li>В базе данных номер профиля обновлен на <code>+7 900 222-22-22</code>.</li>
+              <li>Все сессии на других устройствах принудительно завершены (токены отозваны).</li>
+              <li>На оба номера отправлены информационные SMS о факте смены номера.</li>
+            </ul>
+          </li>
+        </ul>
+
+        <h3>2. Сценарий 2: Поток исключения (3 неверных ввода кода)</h3>
+        <ul>
+          <li><strong>Шаги:</strong> Пользователь трижды вводит неверный код подтверждения на шаге 3 или 5.</li>
+          <li><strong>Ожидаемый результат:</strong> Отображается экран блокировки: <em>«Превышено количество попыток. В целях безопасности возможность смены номера заблокирована на 24 часа»</em>. Номер в профиле НЕ меняется. В антифрод-систему отправлено событие подозрительной активности.</li>
+        </ul>
+
+        <h3>3. Сценарий 3: Поток исключения (Попытка указать уже занятый номер)</h3>
+        <ul>
+          <li><strong>Шаги:</strong> На шаге 4 пользователь вводит номер телефона, который уже привязан к другому клиенту банка.</li>
+          <li><strong>Ожидаемый результат:</strong> Ошибка: <em>«Данный номер уже зарегистрирован в системе. Для объединения профилей обратитесь в отделение банка»</em>. Процесс смены прерывается.</li>
+        </ul>
+
+        <h3>4. Комплект Use Case тест-кейсов</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">ID</th>
+<th align="left">Сценарий</th>
+<th align="left">Тип</th>
+<th align="left">Ключевая проверка</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>TC-UC-01</strong></td>
+<td align="left">Успешная смена номера</td>
+<td align="left">✅ Happy Path</td>
+<td align="left">Двухфакторное подтверждение со старого и нового номера, сброс сессий</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-UC-02</strong></td>
+<td align="left">Истечение срока действия SMS-кода (Таймаут 120 сек)</td>
+<td align="left">❌ Exception</td>
+<td align="left">Код протухает, кнопка «Отправить повторно» становится активной</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-UC-03</strong></td>
+<td align="left">3 неверных ввода SMS-кода подряд</td>
+<td align="left">❌ Exception</td>
+<td align="left">Блокировка смены номера на 24 часа, логирование в аудит-лог</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-UC-04</strong></td>
+<td align="left">Ввод уже зарегистрированного в банке номера</td>
+<td align="left">❌ Exception</td>
+<td align="left">Валидационная ошибка уникальности номера, откат изменений</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-UC-05</strong></td>
+<td align="left">Ввод того же самого текущего номера</td>
+<td align="left">❌ Exception</td>
+<td align="left">Предупреждение: «Новый номер совпадает с текущим»</td>
+</tr>
+</tbody>
+</table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/test-design/08_experience_based_and_heuristics">Модулю 8: Опытные техники и эвристики (Error Guessing, SFDIPOT)</a>, где изучим методы поиска неочевидных багов, о которых молчат спецификации!</p>

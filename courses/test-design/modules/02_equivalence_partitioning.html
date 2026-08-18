@@ -1,0 +1,397 @@
+<h1>Модуль 2: Эквивалентное разделение (Equivalence Partitioning)</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Досконально освоить технику эквивалентного разделения (Equivalence Partitioning / Equivalence Class Partitioning), научиться быстро и безошибочно делить входные и выходные данные на классы для чисел, строк, форматов (email, телефон, даты) и списков, избегая критической ошибки «маскирования дефектов».</p>
+</blockquote>
+<hr>
+
+<h2>1. В чем суть эквивалентного разделения?</h2>
+<p><strong>Эквивалентное разделение (Equivalence Partitioning, EP)</strong> — это базовая техника тест-дизайна «черного ящика», при которой все возможное множество входных данных делится на группы (классы), обладающие важным свойством:</p>
+<blockquote>
+<p><em>Если один представитель класса работает корректно, с высокой вероятностью все остальные элементы этого же класса сработают корректно. Если же один представитель вызывает баг, этот же баг проявится и на всех остальных элементах класса.</em></p>
+</blockquote>
+
+<p>Следовательно, нам <strong>достаточно протестировать ровно одно значение из каждого класса</strong> вместо сотен и тысяч бессмысленных проверок.</p>
+
+<pre><code class="language-mermaid">graph LR
+    Input["Все возможные входные данные (-∞ ... +∞)"] --&gt; ClassInvLeft["Невалидный класс 1:<br/>Числа &lt; 18 (напр. 10)"]
+    Input --&gt; ClassVal["Валидный класс:<br/>Числа 18..65 (напр. 30)"]
+    Input --&gt; ClassInvRight["Невалидный класс 2:<br/>Числа &gt; 65 (напр. 80)"]
+    Input --&gt; ClassType["Невалидный класс 3:<br/>Нечисловые символы ('abc', null)"]
+</code></pre>
+
+<h3>Валидные и невалидные классы:</h3>
+<ul>
+<li><strong>Валидный класс эквивалентности (Valid Equivalence Class):</strong> Набор значений, которые система должна успешно принимать и обрабатывать согласно позитивной бизнес-логике (например, возраст от 18 до 65 лет при выдаче кредита).</li>
+<li><strong>Невалидный класс эквивалентности (Invalid Equivalence Class):</strong> Набор значений, которые система должна отклонять с выдачей корректного сообщения об ошибке или валидационного предупреждения (например, отрицательные числа, возраст &gt; 65, спецсимволы).</li>
+</ul>
+
+<hr>
+
+<h2>2. Золотое правило тестирования невалидных классов</h2>
+<div class="tip-card" style="background: rgba(239, 68, 68, 0.08); border-left: 4px solid var(--accent-rose); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>⚠️ КРИТИЧЕСКОЕ ПРАВИЛО (Masking Effect):</strong><br>
+  <ul>
+    <li><strong>Для позитивных тестов:</strong> В один тест-кейс МОЖНО и НУЖНО объединять валидные значения для всех полей формы сразу (так мы проверяем успешный сценарий быстро).</li>
+    <li><strong>Для негативных тестов:</strong> В один тест-кейс МОЖНО подставлять <strong>ТОЛЬКО ОДНО невалидное значение</strong>, в то время как все остальные поля формы ДОЛЖНЫ быть валидными!</li>
+  </ul>
+</div>
+
+<p><strong>Почему нельзя проверять два невалидных поля одновременно?</strong><br>
+Представьте, что вы заполняете форму регистрации: ввели невалидный email (<code>"test@@"</code>) И невалидный пароль (<code>"123"</code>). Система выдала ошибку: <em>«Некорректный формат email»</em>. Вы не можете знать, сработал ли валидатор пароля вообще, или бэкенд упал на первой же проверке, а проверка пароля содержит критический баг. Ошибка одного поля <strong>замаскировала</strong> ошибку другого (Masking Defect).</p>
+
+<hr>
+
+<h2>3. Примеры выделения классов для разных типов данных</h2>
+
+<h3>1. Числовые диапазоны (например, скидка от 1% до 50%)</h3>
+<table>
+<thead>
+<tr>
+<th align="left">Класс эквивалентности</th>
+<th align="left">Тип класса</th>
+<th align="left">Тестовое значение</th>
+<th align="left">Ожидаемый результат</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left">Числа в диапазоне [1 .. 50]</td>
+<td align="left">✅ Валидный</td>
+<td align="left"><code>25</code></td>
+<td align="left">Скидка 25% успешно применена</td>
+</tr>
+<tr>
+<td align="left">Числа меньше 1 ($x &lt; 1$)</td>
+<td align="left">❌ Невалидный</td>
+<td align="left"><code>-5</code></td>
+<td align="left">Ошибка: «Скидка не может быть меньше 1%»</td>
+</tr>
+<tr>
+<td align="left">Ноль ($x = 0$)</td>
+<td align="left">❌ Невалидный (особый класс)</td>
+<td align="left"><code>0</code></td>
+<td align="left">Ошибка: «Скидка не может быть 0%»</td>
+</tr>
+<tr>
+<td align="left">Числа больше 50 ($x &gt; 50$)</td>
+<td align="left">❌ Невалидный</td>
+<td align="left"><code>75</code></td>
+<td align="left">Ошибка: «Скидка не может превышать 50%»</td>
+</tr>
+<tr>
+<td align="left">Дробные числа (если разрешены только целые)</td>
+<td align="left">❌ Невалидный</td>
+<td align="left"><code>15.5</code></td>
+<td align="left">Ошибка валидации / округление</td>
+</tr>
+<tr>
+<td align="left">Нечисловой ввод (буквы, символы)</td>
+<td align="left">❌ Невалидный</td>
+<td align="left"><code>"abc"</code>, <code>"@#$"</code></td>
+<td align="left">Ошибка: «Введите числовое значение»</td>
+</tr>
+</tbody>
+</table>
+
+<h3>2. Строковые поля (например, Имя пользователя: 2–30 букв кириллицы)</h3>
+<ul>
+<li>✅ <strong>Валидный класс:</strong> Обычная строка из кириллических букв (<code>"Алексей"</code>, <code>"Анна-Мария"</code> — если дефисы разрешены).</li>
+<li>❌ <strong>Невалидный класс 1 (слишком короткая):</strong> 1 символ (<code>"А"</code>) или пустая строка (<code>""</code>).</li>
+<li>❌ <strong>Невалидный класс 2 (слишком длинная):</strong> строка из 31+ символов (<code>"Константинопольскийдлинноимя..."</code>).</li>
+<li>❌ <strong>Невалидный класс 3 (другие алфавиты):</strong> латиница (<code>"Alex"</code>), китайские иероглифы (<code>"李华"</code>).</li>
+<li>❌ <strong>Невалидный класс 4 (цифры и спецсимволы):</strong> (<code>"Иван123"</code>, <code>"Олег!"</code>, <code>"<script>"</code>).</li>
+<li>❌ <strong>Невалидный класс 5 (пробелы):</strong> только пробелы (<code>"   "</code>), пробелы в начале/конце (<code>" Иван "</code> — проверяем trim).</li>
+</ul>
+
+<h3>3. Перечисления (Enum / Radio / Dropdown)</h3>
+<p>Если поле представляет собой фиксированный список (например, Статус заявки: <code>NEW</code>, <code>IN_PROGRESS</code>, <code>RESOLVED</code>, <code>CLOSED</code>):</p>
+<ul>
+<li>✅ <strong>Валидные классы:</strong> Каждое отдельное значение из списка (для Enum каждое значение — отдельный валидный класс!).</li>
+<li>❌ <strong>Невалидные классы в API:</strong> Несуществующий статус (<code>"DELETED"</code>, <code>"UNKNOWN"</code>, <code>123</code>, <code>null</code>).</li>
+</ul>
+
+<hr>
+
+<h2>4. Топ-4 типичных ошибок при применении EP</h2>
+<ol>
+<li><strong>Забыли про «ноль» и отрицательные числа:</strong> Ноль часто является особой точкой деления на ноль, обнуления баланса или falsy-значением в JavaScript/Python. Выделяйте <code>0</code> в отдельную проверку.</li>
+<li><strong>Игнорирование пробелов по краям (Leading/Trailing spaces):</strong> Пользователи часто копируют текст с пробелом в конце (<code>"user@mail.ru "</code>). Система должна либо очищать его (<code>trim()</code>), либо явно валидировать.</li>
+<li><strong>Смешивание типов данных (Type casting баги):</strong> Передача строки <code>"true"</code> вместо булевого <code>true</code>, или строки <code>"0123"</code> вместо числа в JSON API.</li>
+<li><strong>Чрезмерная избыточность:</strong> Если вы протестировали значение <code>25</code> для возраста 18–60, нет никакого практического смысла следом тестировать <code>26</code>, <code>27</code>, <code>28</code>, <code>35</code>, <code>42</code> — это тратит время и дает 0 новой информации.</li>
+</ol>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Почему при негативном тестировании формы из 5 полей нельзя отправить все 5 полей с невалидными значениями в одном тесте?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Из-за <strong>эффекта маскирования дефектов (Defect Masking)</strong>. Обработчик валидации на бэкенде может проверить первое невалидное поле, вернуть ошибку 400 и прервать дальнейшее выполнение. В результате проверки остальных 4 полей вообще не выполнятся кодом, и если в одном из них есть критический баг (например, приложение падает с ошибкой 500 при невалидном телефоне), вы его никогда не обнаружите. Негативное тестирование требует изоляции: 1 невалидное поле + 4 валидных поля.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Сколько классов эквивалентности (валидных и невалидных) имеет поле ввода процента скидки, если по ТЗ скидка может быть целым числом от 5% до 25% включительно?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Минимум <strong>5 основных классов эквивалентности</strong>:</p>
+        <ol>
+          <li>✅ <strong>Валидный класс:</strong> Целые числа от 5 до 25 (тестовое значение: <code>15</code>).</li>
+          <li>❌ <strong>Невалидный класс 1:</strong> Числа меньше 5 (включая отрицательные числа и 0, тестовое значение: <code>3</code>, <code>-10</code>).</li>
+          <li>❌ <strong>Невалидный класс 2:</strong> Числа больше 25 (тестовое значение: <code>40</code>).</li>
+          <li>❌ <strong>Невалидный класс 3:</strong> Дробные/вещественные числа (тестовое значение: <code>12.5</code>).</li>
+          <li>❌ <strong>Невалидный класс 4:</strong> Нечисловые символы / спецсимволы / пустая строка (тестовое значение: <code>"abc"</code>, <code>""</code>).</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Если поле «Страна доставки» содержит выпадающий список из 3 стран: Россия, Беларусь, Казахстан. Сколько валидных классов эквивалентности нужно выделить?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>3 валидных класса.</strong> Для дискретных списков (Enum / Dropdown) каждое допустимое значение является отдельным самостоятельным классом эквивалентности, так как выбор каждой страны может запускать свою бизнес-логику (разные валюты, таможенные правила, логистические компании и расчет сроков доставки). Нельзя проверить только Россию и считать, что для Казахстана все сработает автоматически.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+
+<h2>✍️ Практическое задание на составление тест-кейсов</h2>
+<blockquote>
+<p><strong>Задание:</strong> Спроектируйте набор тест-кейсов методом эквивалентного разделения для формы <strong>«Быстрый перевод по СБП»</strong> в мобильном банке.</p>
+<p><strong>Спецификация полей:</strong></p>
+<ol>
+<li><strong>Номер телефона получателя:</strong> Российский мобильный номер формата <code>+7 9XX XXX-XX-XX</code> (ровно 10 цифр после префикса +7).</li>
+<li><strong>Сумма перевода:</strong> от <code>10</code> до <code>150 000</code> рублей (целое положительное число).</li>
+<li><strong>Сообщение получателю (необязательное поле):</strong> строка от <code>0</code> до <code>100</code> символов (буквы, цифры, пробелы, базовые эмодзи).</li>
+</ol>
+<p><strong>Ваша задача:</strong></p>
+<ol>
+<li>Составьте таблицу классов эквивалентности (валидные и невалидные) для каждого поля.</li>
+<li>Сформируйте оптимизированный список тест-кейсов (позитивные + негативные с соблюдением правила изоляции невалидных полей).</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонный набор тест-кейсов и разбор</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить ваш ответ с эталоном</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонный ответ">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонная таблица классов и готовые тест-кейсы:</span>
+      </div>
+      <div class="answer-content">
+        <h3>1. Таблица классов эквивалентности</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">Поле ввода</th>
+<th align="left">Валидные классы (Valid)</th>
+<th align="left">Невалидные классы (Invalid)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>1. Номер телефона</strong></td>
+<td align="left">V1: Корректный номер РФ (<code>+79991234567</code>)</td>
+<td align="left">I1: Меньше 10 цифр (<code>+7999123</code>)<br>I2: Больше 10 цифр (<code>+7999123456789</code>)<br>I3: Буквы / спецсимволы (<code>+7999ABC4567</code>)<br>I4: Пустое поле (<code>""</code>)<br>I5: Несуществующий код страны (<code>+1234567890</code>)</td>
+</tr>
+<tr>
+<td align="left"><strong>2. Сумма перевода</strong></td>
+<td align="left">V2: Число в диапазоне 10..150000 (<code>5000</code>)</td>
+<td align="left">I6: Меньше 10 руб (<code>5</code>)<br>I7: Ноль (<code>0</code>)<br>I8: Отрицательное число (<code>-500</code>)<br>I9: Больше 150000 руб (<code>200000</code>)<br>I10: Дробное число (<code>500.50</code>)<br>I11: Текст / спецсимволы (<code>"тысяча"</code>)</td>
+</tr>
+<tr>
+<td align="left"><strong>3. Сообщение</strong></td>
+<td align="left">V3_1: Пустая строка (<code>""</code> - опционально)<br>V3_2: Текст 1..100 симв. с эмодзи (<code>"На кофе ☕"</code>)</td>
+<td align="left">I12: Длина &gt; 100 симв. (строка из 120 символов)</td>
+</tr>
+</tbody>
+</table>
+
+        <h3>2. Оптимизированный набор тест-кейсов</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">ID</th>
+<th align="left">Тип</th>
+<th align="left">Телефон</th>
+<th align="left">Сумма</th>
+<th align="left">Сообщение</th>
+<th align="left">Ожидаемый результат</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>TC-01</strong></td>
+<td align="left">✅ Позитивный</td>
+<td align="left"><code>+79991234567</code></td>
+<td align="left"><code>5000</code></td>
+<td align="left"><code>"За обед 🍕"</code></td>
+<td align="left">Успешный перевод, статус: Выполнен</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-02</strong></td>
+<td align="left">✅ Позитивный</td>
+<td align="left"><code>+79169876543</code></td>
+<td align="left"><code>10000</code></td>
+<td align="left"><code>""</code> (пусто)</td>
+<td align="left">Успешный перевод без сообщения</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-03</strong></td>
+<td align="left">❌ Негативный (I1)</td>
+<td align="left"><code>+7999123</code></td>
+<td align="left"><code>5000</code></td>
+<td align="left"><code>"Тест"</code></td>
+<td align="left">Ошибка: «Некорректный номер телефона»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-04</strong></td>
+<td align="left">❌ Негативный (I2)</td>
+<td align="left"><code>+7999123456789</code></td>
+<td align="left"><code>5000</code></td>
+<td align="left"><code>"Тест"</code></td>
+<td align="left">Ошибка: «Слишком длинный номер»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-05</strong></td>
+<td align="left">❌ Негативный (I3)</td>
+<td align="left"><code>+7999ABC4567</code></td>
+<td align="left"><code>5000</code></td>
+<td align="left"><code>"Тест"</code></td>
+<td align="left">Ошибка: «Номер может содержать только цифры»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-06</strong></td>
+<td align="left">❌ Негативный (I4)</td>
+<td align="left"><code>""</code></td>
+<td align="left"><code>5000</code></td>
+<td align="left"><code>"Тест"</code></td>
+<td align="left">Ошибка: «Укажите номер телефона»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-07</strong></td>
+<td align="left">❌ Негативный (I6)</td>
+<td align="left"><code>+79991234567</code></td>
+<td align="left"><code>5</code></td>
+<td align="left"><code>"Тест"</code></td>
+<td align="left">Ошибка: «Минимальная сумма перевода 10 руб»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-08</strong></td>
+<td align="left">❌ Негативный (I7)</td>
+<td align="left"><code>+79991234567</code></td>
+<td align="left"><code>0</code></td>
+<td align="left"><code>"Тест"</code></td>
+<td align="left">Ошибка: «Сумма должна быть больше нуля»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-09</strong></td>
+<td align="left">❌ Негативный (I8)</td>
+<td align="left"><code>+79991234567</code></td>
+<td align="left"><code>-500</code></td>
+<td align="left"><code>"Тест"</code></td>
+<td align="left">Ошибка: «Некорректная сумма перевода»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-10</strong></td>
+<td align="left">❌ Негативный (I9)</td>
+<td align="left"><code>+79991234567</code></td>
+<td align="left"><code>200000</code></td>
+<td align="left"><code>"Тест"</code></td>
+<td align="left">Ошибка: «Превышен максимальный лимит 150 000 руб»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-11</strong></td>
+<td align="left">❌ Негативный (I10)</td>
+<td align="left"><code>+79991234567</code></td>
+<td align="left"><code>500.50</code></td>
+<td align="left"><code>"Тест"</code></td>
+<td align="left">Ошибка: «Сумма должна быть целым числом»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-12</strong></td>
+<td align="left">❌ Негативный (I12)</td>
+<td align="left"><code>+79991234567</code></td>
+<td align="left"><code>5000</code></td>
+<td align="left">Строка 120 симв.</td>
+<td align="left">Ошибка: «Сообщение не должно превышать 100 символов»</td>
+</tr>
+</tbody>
+</table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/test-design/03_boundary_value_analysis">Модулю 3: Анализ граничных значений (Boundary Value Analysis)</a>, где мы разберем, почему большинство багов прячется ровно на стыке классов и как правильно выбирать тестовые точки!</p>

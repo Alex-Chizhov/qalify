@@ -1,0 +1,387 @@
+<h1>Модуль 3: Анализ граничных значений (Boundary Value Analysis)</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Изучить природу самых частых дефектов в разработке — «ошибок на единицу» (off-by-one errors), освоить 2-точечный и 3-точечный подходы по стандарту ISTQB, научиться определять границы типов данных (Integer overflow, пагинация, лимиты памяти) и создавать безупречные тест-кейсы на стыках классов.</p>
+</blockquote>
+<hr>
+
+<h2>1. Почему баги так любят границы?</h2>
+<p>Согласно статистике дефектов в реальных проектах, <strong>более 60% алгоритмических ошибок в кодовой базе происходят именно на границах диапазонов</strong>.</p>
+<p>Причина кроется в психологии программирования и логических операторах сравнения. Разработчик в спешке легко может написать:</p>
+<pre><code class="language-python"># ТРЕБОВАНИЕ: Клиент может оформить кредит, если его возраст от 21 года включительно.
+
+# ❌ ОШИБКА РАЗРАБОТЧИКА (строгое неравенство вместо нестрогого):
+if user_age &gt; 21:
+    approve_loan()
+else:
+    reject_loan()
+
+# При возрасте 21 год система ошибочно отклонит заявку!
+# Значение 25 пройдет успешно, значение 18 будет отклонено,
+# и только проверка ровно точки 21 выявит критический дефект!
+</code></pre>
+
+<p><strong>Анализ граничных значений (Boundary Value Analysis, BVA)</strong> — это техника тест-дизайна, основанная на предположении, что наибольшая плотность ошибок сосредоточена не внутри классов эквивалентности, а на их краях (границах).</p>
+
+<hr>
+
+<h2>2. 2-точечный vs 3-точечный BVA (по стандарту ISTQB)</h2>
+<p>В практике тестирования и сертификации ISTQB выделяют два основных подхода к выбору граничных точек:</p>
+
+<pre><code class="language-mermaid">graph TD
+    subgraph Range["Диапазон: от Min до Max"]
+        L_Out["Min - 1 (Вне)"] --- L_Bound["Min (Граница)"] --- L_In["Min + 1 (Внутри)"]
+        L_In -.- R_In["Max - 1 (Внутри)"]
+        R_In --- R_Bound["Max (Граница)"] --- R_Out["Max + 1 (Вне)"]
+    end
+</code></pre>
+
+<h3>1. Двухточечный подход (2-point BVA / ISTQB Foundation Level)</h3>
+<p>Для каждой границы берутся <strong>ровно 2 точки</strong>:</p>
+<ol>
+<li>Сама граничная точка (на границе).</li>
+<li>Ближайшая точка, лежащая <strong>по другую сторону границы</strong> (за пределами класса).</li>
+</ol>
+<p><em>Пример для диапазона [18 .. 65]:</em></p>
+<ul>
+<li>Нижняя граница: <code>17</code> (невалидная) и <code>18</code> (валидная).</li>
+<li>Верхняя граница: <code>65</code> (валидная) и <code>66</code> (невалидная).</li>
+<li><strong>Итого: 4 теста</strong> (17, 18, 65, 66) + 1 точка внутри класса (30).</li>
+</ul>
+
+<h3>2. Трехточечный подход (3-point BVA / ISTQB Advanced Level)</h3>
+<p>Для каждой границы берутся <strong>3 точки</strong>:</p>
+<ol>
+<li>Точка чуть ниже границы ($Min - 1$).</li>
+<li>Сама граница ($Min$).</li>
+<li>Точка чуть выше границы ($Min + 1$).</li>
+</ol>
+<p><em>Пример для диапазона [18 .. 65]:</em></p>
+<ul>
+<li>Нижняя граница: <code>17</code>, <code>18</code>, <code>19</code>.</li>
+<li>Верхняя граница: <code>64</code>, <code>65</code>, <code>66</code>.</li>
+<li><strong>Итого: 6 тестов</strong> (17, 18, 19, 64, 65, 66).</li>
+</ul>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>💡 Когда какой подход применять?</strong><br>
+  <ul>
+    <li><strong>2-point BVA:</strong> Стандарт для большинства Web, Mobile и E-commerce приложений, когда ресурсы и время ограничены.</li>
+    <li><strong>3-point BVA:</strong> Обязателен в критически важных системах (Fintech-транзакции, биллинг, медицина, авиация), а также при тестировании сложных условий с операторами <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>.</li>
+  </ul>
+</div>
+
+<hr>
+
+<h2>3. Как определять минимальный шаг (Delta)?</h2>
+<p>Шаг смещения от границы зависит от типа данных и заданной точности поля:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Тип данных</th>
+<th align="left">Пример требования</th>
+<th align="left">Шаг ($\Delta$)</th>
+<th align="left">Граничные точки (3-point)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Целое число</strong></td>
+<td align="left">Количество билетов: от <code>1</code> до <code>10</code></td>
+<td align="left"><code>1</code></td>
+<td align="left"><code>0</code>, <strong>1</strong>, <code>2</code> и <code>9</code>, <strong>10</strong>, <code>11</code></td>
+</tr>
+<tr>
+<td align="left"><strong>Дробное число (Валюта)</strong></td>
+<td align="left">Сумма платежа: от <code>0.01</code> до <code>100.00</code> $</td>
+<td align="left"><code>0.01</code></td>
+<td align="left"><code>0.00</code>, <strong>0.01</strong>, <code>0.02</code> и <code>99.99</code>, <strong>100.00</strong>, <code>100.01</code></td>
+</tr>
+<tr>
+<td align="left"><strong>Дробное число (Вес/Объем)</strong></td>
+<td align="left">Вес посылки: от <code>0.1</code> до <code>30.0</code> кг</td>
+<td align="left"><code>0.1</code></td>
+<td align="left"><code>0.0</code>, <strong>0.1</strong>, <code>0.2</code> и <code>29.9</code>, <strong>30.0</strong>, <code>30.1</code></td>
+</tr>
+<tr>
+<td align="left"><strong>Длина строки</strong></td>
+<td align="left">Пароль: от <code>8</code> до <code>20</code> символов</td>
+<td align="left"><code>1 символ</code></td>
+<td align="left"><code>7 симв</code>, <strong>8 симв</strong>, <code>9 симв</code> и <code>19 симв</code>, <strong>20 симв</strong>, <code>21 симв</code></td>
+</tr>
+<tr>
+<td align="left"><strong>Коллекции / Списки</strong></td>
+<td align="left">Прикрепление файлов: от <code>1</code> до <code>5</code> файлов</td>
+<td align="left"><code>1 файл</code></td>
+<td align="left"><code>0 файлов</code>, <strong>1 файл</strong>, <code>2 файла</code> и <code>4 файла</code>, <strong>5 файлов</strong>, <code>6 файлов</code></td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>4. Скрытые аппаратные и архитектурные границы</h2>
+<p>Опытный QA проверяет не только бизнес-границы из ТЗ, но и границы типов данных на уровне языков программирования и баз данных:</p>
+
+<ul>
+<li><strong>Переполнение Integer (Integer Overflow):</strong>
+  <ul>
+    <li><code>Int16 / SmallInt</code>: максимум $32\,767$.</li>
+    <li><code>Int32 / Integer</code>: максимум $2\,147\,483\,647$. (Классический баг: счетчик просмотров клипа Gangnam Style на YouTube переполнил Int32!).</li>
+    <li><code>UInt32</code>: максимум $4\,294\,967\,295$.</li>
+  </ul>
+</li>
+<li><strong>Пагинация в REST API:</strong>
+  <ul>
+    <li>Параметры <code>limit=0</code>, <code>limit=1</code>, <code>limit=100</code>, <code>limit=101</code>, <code>limit=-1</code>.</li>
+    <li>Параметры <code>offset=0</code>, <code>offset=1</code>, <code>offset=total_records</code>, <code>offset=total_records+1</code>.</li>
+  </ul>
+</li>
+<li><strong>Длина кодировки UTF-8:</strong>
+  <ul>
+    <li>Обычный символ латиницы занимает 1 байт, кириллица — 2 байта, а эмодзи (<code>🔥</code>, <code>🧑‍💻</code>) — 4 байта.</li>
+    <li>Если БД настроена на <code>VARCHAR(10)</code> байт, а не символов, ввод 3 эмодзи вызовет краш базы данных!</li>
+  </ul>
+</li>
+</ul>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>В чем разница между 2-точечным и 3-точечным подходом BVA для диапазона [1 .. 100]? Какие точки будут выбраны?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Для 2-точечного BVA:</strong> берутся только границы и значения за их пределами (4 точки):<br>
+        Нижняя граница: <code>0</code> (невалидно), <code>1</code> (валидно).<br>
+        Верхняя граница: <code>100</code> (валидно), <code>101</code> (невалидно).</p>
+        <p><strong>Для 3-точечного BVA:</strong> берутся границы, значения снаружи и значения внутри диапазона (6 точек):<br>
+        Нижняя граница: <code>0</code> (невалидно), <code>1</code> (валидно), <code>2</code> (валидно).<br>
+        Верхняя граница: <code>99</code> (валидно), <code>100</code> (валидно), <code>101</code> (невалидно).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Поле ввода «Сумма перевода» принимает значения от 1.00 руб до 500.00 руб. Какой шаг ($\Delta$) необходимо использовать и какие точки проверить на нижней границе при 3-точечном подходе?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Поскольку точность указана до копеек (2 знака после запятой), минимальный шаг $\Delta = 0.01$.<br>
+        Для нижней границы <code>1.00</code> при 3-точечном подходе проверяются следующие точки:</p>
+        <ol>
+          <li><code>0.99</code> (Min - 0.01, ожидается ошибка: «Сумма меньше минимальной»);</li>
+          <li><code>1.00</code> (Min, ожидается успешный перевод);</li>
+          <li><code>1.01</code> (Min + 0.01, ожидается успешный перевод).</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Почему при тестировании строковых полей важно проверять длину строки 0 символов (пустую строку) и 1 символ отдельно?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Пустая строка <code>""</code> (0 символов) и строка из 1 символа <code>"A"</code> часто обрабатываются совершенно разными ветками кода. Пустая строка может вызывать <code>NullPointerException</code>, ошибку отсутствия обязательного поля или сбой при вызове методов <code>.charAt(0)</code> / <code>.trim()</code>. Строка из 1 символа проверяет граничное значение минимальной длины и работу регулярных выражений (например, <code>^[A-Z]{1,20}$</code>).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+
+<h2>✍️ Практическое задание на составление проверок</h2>
+<blockquote>
+<p><strong>Задание:</strong> Спроектируйте граничные тест-кейсы для модуля оформления заказа в интернет-магазине электроники.</p>
+<p><strong>Спецификация полей:</strong></p>
+<ol>
+<li><strong>Количество единиц одного товара (Quantity):</strong> целое число от <code>1</code> до <code>99</code> шт.</li>
+<li><strong>Промокод на скидку (PromoCode):</strong> строка латинских букв и цифр длиной от <code>4</code> до <code>12</code> символов.</li>
+</ol>
+<p><strong>Ваша задача:</strong></p>
+<ol>
+<li>Определите все граничные точки (используя 3-точечный BVA для количества и 2-точечный для длины промокода).</li>
+<li>Составьте итоговую таблицу тест-кейсов с точными входными данными и подробным ожидаемым результатом.</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение и разбор задания</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить ваш ответ с эталоном</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонный ответ">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонная таблица граничных проверок:</span>
+      </div>
+      <div class="answer-content">
+        <h3>1. Расчет граничных точек</h3>
+        <ul>
+          <li><strong>Поле «Количество» [1 .. 99] (3-point BVA, $\Delta = 1$):</strong>
+            <ul>
+              <li>Нижняя граница: <code>0</code> (невалидно), <code>1</code> (валидно), <code>2</code> (валидно).</li>
+              <li>Верхняя граница: <code>98</code> (валидно), <code>99</code> (валидно), <code>100</code> (невалидно).</li>
+            </ul>
+          </li>
+          <li><strong>Поле «Промокод» [4 .. 12 символов] (2-point BVA, $\Delta = 1$ симв.):</strong>
+            <ul>
+              <li>Нижняя граница: <code>3 символа</code> (невалидно), <code>4 символа</code> (валидно).</li>
+              <li>Верхняя граница: <code>12 символов</code> (валидно), <code>13 символов</code> (невалидно).</li>
+              <li>Дополнительно: <code>0 символов</code> (пустое поле промокода — валидный опциональный ввод).</li>
+            </ul>
+          </li>
+        </ul>
+
+        <h3>2. Эталонный комплект тест-кейсов</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">ID</th>
+<th align="left">Поле</th>
+<th align="left">Входное значение</th>
+<th align="left">Тип проверки</th>
+<th align="left">Ожидаемый результат</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>TC-BVA-01</strong></td>
+<td align="left">Quantity</td>
+<td align="left"><code>0</code></td>
+<td align="left">❌ Негативный (Min - 1)</td>
+<td align="left">Ошибка: «Минимальное количество товара: 1 шт.» Кнопка добавления заблокирована</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-BVA-02</strong></td>
+<td align="left">Quantity</td>
+<td align="left"><code>1</code></td>
+<td align="left">✅ Позитивный (Min)</td>
+<td align="left">Товар успешно добавлен в количестве 1 шт. Сумма пересчитана</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-BVA-03</strong></td>
+<td align="left">Quantity</td>
+<td align="left"><code>2</code></td>
+<td align="left">✅ Позитивный (Min + 1)</td>
+<td align="left">Товар успешно добавлен в количестве 2 шт. Сумма пересчитана</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-BVA-04</strong></td>
+<td align="left">Quantity</td>
+<td align="left"><code>98</code></td>
+<td align="left">✅ Позитивный (Max - 1)</td>
+<td align="left">Товар успешно добавлен в количестве 98 шт.</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-BVA-05</strong></td>
+<td align="left">Quantity</td>
+<td align="left"><code>99</code></td>
+<td align="left">✅ Позитивный (Max)</td>
+<td align="left">Товар успешно добавлен в количестве 99 шт. (максимальный лимит)</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-BVA-06</strong></td>
+<td align="left">Quantity</td>
+<td align="left"><code>100</code></td>
+<td align="left">❌ Негативный (Max + 1)</td>
+<td align="left">Ошибка: «Максимальное количество для одного заказа: 99 шт.»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-BVA-07</strong></td>
+<td align="left">PromoCode</td>
+<td align="left"><code>"ABC"</code> (3 симв.)</td>
+<td align="left">❌ Негативный (Min - 1)</td>
+<td align="left">Ошибка: «Длина промокода должна быть от 4 до 12 символов»</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-BVA-08</strong></td>
+<td align="left">PromoCode</td>
+<td align="left"><code>"SALE"</code> (4 симв.)</td>
+<td align="left">✅ Позитивный (Min)</td>
+<td align="left">Промокод принят, скидка рассчитана и отображена</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-BVA-09</strong></td>
+<td align="left">PromoCode</td>
+<td align="left"><code>"SUMMER2026DIS"</code> (12 симв.)</td>
+<td align="left">✅ Позитивный (Max)</td>
+<td align="left">Промокод принят, скидка рассчитана</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-BVA-10</strong></td>
+<td align="left">PromoCode</td>
+<td align="left"><code>"DISCOUNT20261"</code> (13 симв.)</td>
+<td align="left">❌ Негативный (Max + 1)</td>
+<td align="left">Ошибка: «Промокод не может превышать 12 символов»</td>
+</tr>
+</tbody>
+</table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/test-design/04_decision_tables">Модулю 4: Таблицы принятия решений (Decision Table Testing)</a>, где научимся тестировать сложнейшую бизнес-логику с десятками переплетающихся условий без единого пробела!</p>

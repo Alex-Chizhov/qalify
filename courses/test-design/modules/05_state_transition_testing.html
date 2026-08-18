@@ -1,0 +1,405 @@
+<h1>Модуль 5: Тестирование переходов состояний (State Transition)</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Научиться моделировать и тестировать сложные системы с памятью состояний (Stateful systems), освоить построение графов переходов и матриц состояний (State Transition Matrix), освоить уровни покрытия 0-switch и 1-switch и научиться находить критические баги «незаконных переходов» в бэкенде.</p>
+</blockquote>
+<hr>
+
+<h2>1. В чем отличие Stateful систем от Stateless?</h2>
+<p>Некоторые функции в программировании являются «чистыми» (Stateless) — их результат зависит исключительно от текущих входных данных (например, калькулятор <code>2 + 2 = 4</code> всегда вернет 4).</p>
+<p>Но большинство реальных бизнес-приложений являются <strong>системами с памятью состояний (Stateful)</strong>. Реакция системы на одно и то же действие пользователя зависит от того, <strong>в каком состоянии (State) объект находится прямо сейчас</strong>:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Действие пользователя</th>
+<th align="left">Текущее состояние заказа</th>
+<th align="left">Реакция системы</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left">Нажатие кнопки <em>«Отменить заказ»</em></td>
+<td align="left"><code>Создан (Created)</code></td>
+<td align="left">✅ Заказ успешно отменяется без штрафа</td>
+</tr>
+<tr>
+<td align="left">Нажатие кнопки <em>«Отменить заказ»</em></td>
+<td align="left"><code>Передан курьеру (In Transit)</code></td>
+<td align="left">❌ Ошибка: «Заказ уже в пути. Возможен только возврат при получении»</td>
+</tr>
+<tr>
+<td align="left">Нажатие кнопки <em>«Отменить заказ»</em></td>
+<td align="left"><code>Уже отменен (Cancelled)</code></td>
+<td align="left">❌ Ошибка: «Заказ уже был отменен ранее»</td>
+</tr>
+</tbody>
+</table>
+
+<p><strong>Тестирование переходов состояний (State Transition Testing)</strong> — это техника, основанная на модели конечного автомата (Finite State Machine, FSM), позволяющая проверить корректность смены состояний объекта под воздействием внешних событий.</p>
+
+<hr>
+
+<h2>2. Четыре ключевых элемента FSM</h2>
+<ol>
+<li><strong>Состояние (State):</strong> Условие или режим, в котором система ожидает одно или несколько событий (например, <code>Draft</code>, <code>Active</code>, <code>Blocked</code>, <code>Delivered</code>).</li>
+<li><strong>Событие / Триггер (Event / Trigger):</strong> Внешний импульс, инициирующий реакцию системы (нажатие кнопки, входящий API вебхук, истечение таймера <code>timeout</code>).</li>
+<li><strong>Охранное условие (Guard Condition):</strong> Дополнительное булево условие (например, <code>[Баланс &gt;= 0]</code>), при выполнении которого переход разрешен.</li>
+<li><strong>Переход (Transition) и Действие (Action):</strong> Смена одного состояния на другое и сопутствующий эффект (отправка push-уведомления, запись в базу данных, списание комиссии).</li>
+</ol>
+
+<hr>
+
+<h2>3. Диаграмма и Матрица состояний на реальном примере</h2>
+<p>Рассмотрим жизненный цикл заказа в интернет-магазине:</p>
+
+<pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; NEW : Создание заказа
+
+    NEW --&gt; PAID : Оплата успешна
+    NEW --&gt; CANCELLED : Отмена пользователем / Таймаут 15 мин
+
+    PAID --&gt; PACKING : Передан на склад
+    PAID --&gt; REFUNDED : Отмена до сборки (Возврат средств)
+
+    PACKING --&gt; IN_TRANSIT : Передан в доставку
+    
+    IN_TRANSIT --&gt; DELIVERED : Вручен клиенту
+    IN_TRANSIT --&gt; RETURNED : Отказ при получении
+
+    DELIVERED --&gt; [*]
+    CANCELLED --&gt; [*]
+    REFUNDED --&gt; [*]
+    RETURNED --&gt; [*]
+</code></pre>
+
+<h3>Матрица переходов состояний (State Transition Matrix)</h3>
+<p>Матрица состояний — это таблица, где строки представляют исходные состояния, а столбцы — возможные события. В ячейках указывается новое состояние или знак <code>❌ (Недопустимо)</code>:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Текущее состояние</th>
+<th align="center">Событие: Оплата</th>
+<th align="center">Событие: Передать на склад</th>
+<th align="center">Событие: Передать курьеру</th>
+<th align="center">Событие: Вручить</th>
+<th align="center">Событие: Отменить</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>1. NEW</strong></td>
+<td align="center">✅ $\to$ PAID</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">✅ $\to$ CANCELLED</td>
+</tr>
+<tr>
+<td align="left"><strong>2. PAID</strong></td>
+<td align="center">❌ Ошибка (Уже оплачен)</td>
+<td align="center">✅ $\to$ PACKING</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">✅ $\to$ REFUNDED</td>
+</tr>
+<tr>
+<td align="left"><strong>3. PACKING</strong></td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">✅ $\to$ IN_TRANSIT</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка (Сборка начата)</td>
+</tr>
+<tr>
+<td align="left"><strong>4. IN_TRANSIT</strong></td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">✅ $\to$ DELIVERED</td>
+<td align="center">❌ Ошибка (Товар у курьера)</td>
+</tr>
+<tr>
+<td align="left"><strong>5. DELIVERED</strong></td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка</td>
+<td align="center">❌ Ошибка (Финальный статус)</td>
+</tr>
+</tbody>
+</table>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>💡 Сила матрицы состояний:</strong> Каждая ячейка с <code>❌ Ошибка</code> — это <strong>готовый негативный тест-кейс</strong>! В реальных REST API злоумышленники часто отправляют прямой запрос <code>POST /api/orders/1042/deliver</code> для неоплаченного заказа, пытаясь перевести его в статус «Доставлен» в обход оплаты. Матрица гарантирует, что такие дыры безопасности будут проверены.
+</div>
+
+<hr>
+
+<h2>4. Уровни покрытия (N-switch Coverage)</h2>
+<p>В стандарте ISTQB различают глубину покрытия цепочек переходов:</p>
+<ul>
+<li><strong>0-switch coverage:</strong> Проверка каждого отдельного перехода $S_1 \xrightarrow{E} S_2$ хотя бы один раз.</li>
+<li><strong>1-switch coverage:</strong> Проверка всех возможных <strong>пар последовательных переходов</strong> $S_1 \xrightarrow{E_1} S_2 \xrightarrow{E_2} S_3$. Позволяет поймать баги, возникающие при определенной предыстории (например: заказ был отменен после сборки vs заказ был отменен сразу).</li>
+<li><strong>All States Coverage:</strong> Минимальный уровень, гарантирующий, что система побывала в каждом существующем статусе.</li>
+</ul>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Чем отличаются позитивные проверки от негативных в тестировании переходов состояний?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Позитивные проверки</strong> тестируют предусмотренные бизнес-логикой и разрешенные переходы (стрелки на диаграмме состояний) и подтверждают, что система корректно меняет статус на следующий и выполняет сопутствующие действия.<br>
+        <strong>Негативные проверки</strong> тестируют попытки совершить недопустимый/незаконный переход (пустые ячейки или крестики в матрице), например: попытка повторно списать деньги за уже оплаченный заказ или попытка подтвердить доставку для отмененного заказа. Ожидается отказ в операции с корректным статус-кодом (400 Bad Request / 409 Conflict) и сохранение исходного состояния.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Что такое 0-switch и 1-switch покрытие? В чем их практическая разница?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>0-switch покрытие</strong> проверяет все единичные ветви переходов $A \to B$ по отдельности. Это базовый уровень.<br>
+        <strong>1-switch покрытие</strong> проверяет все возможные последовательные цепочки из двух шагов $A \to B \to C$. Это критически важно, когда поведение в состоянии $B$ может зависеть от того, как именно мы в него пришли (например, пользователь попал в профиль через стандартную авторизацию или через сброс пароля по SMS).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Какой риск существует при отсутствии негативного тестирования состояний в REST API микросервисов?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Риск <strong>рассинхронизации данных и финансовых уязвимостей</strong>. Если UI блокирует кнопку «Отменить» для доставленного заказа, но сам бэкенд эндпоинт <code>POST /orders/{id}/cancel</code> не проверяет текущий статус в БД и тупо делает <code>UPDATE orders SET status='CANCELLED'</code>, злоумышленник может вызвать API напрямую через Postman, получить товар и одновременно оформить возврат денег на карту (бесплатный товар).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+
+<h2>✍️ Практическое задание на составление тест-кейсов</h2>
+<blockquote>
+<p><strong>Задание:</strong> Спроектируйте диаграмму состояний, матрицу переходов и комплект тест-кейсов для модуля <strong>«Управление банковской картой»</strong> в мобильном приложении.</p>
+<p><strong>Бизнес-требования:</strong></p>
+<ol>
+<li>Новая карта выпускается в статусе <code>INACTIVE (Не активирована)</code>.</li>
+<li>Клиент может активировать карту через SMS-код $\to$ статус становится <code>ACTIVE (Активна)</code>.</li>
+<li>Из статуса <code>ACTIVE</code> клиент может временно заморозить карту в приложении $\to$ статус <code>FROZEN (Временно заблокирована)</code>.</li>
+<li>Из статуса <code>FROZEN</code> клиент в любой момент может разморозить карту обратно $\to$ статус <code>ACTIVE</code>.</li>
+<li>При утере карты клиент или оператор поддержки могут заблокировать карту навсегда $\to$ статус <code>BLOCKED (Заблокирована безвозвратно)</code>. Блокировка навсегда возможна из статусов <code>ACTIVE</code> и <code>FROZEN</code>.</li>
+<li>Из статуса <code>BLOCKED</code> разблокировка <strong>невозможна</strong> ни при каких условиях (только перевыпуск новой карты).</li>
+</ol>
+<p><strong>Ваша задача:</strong></p>
+<ol>
+<li>Нарисуйте схему переходов.</li>
+<li>Постройте матрицу состояний (4 состояния $\times$ 4 события: Активация, Заморозка, Разморозка, Вечная блокировка).</li>
+<li>Составьте итоговый список позитивных и критических негативных тест-кейсов.</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение и разбор задания</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить ваш ответ с эталоном</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонный ответ">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонная диаграмма, матрица и тест-кейсы:</span>
+      </div>
+      <div class="answer-content">
+        <h3>1. Граф переходов состояний карты</h3>
+        <pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; INACTIVE : Выпуск карты
+    INACTIVE --&gt; ACTIVE : Активация (SMS)
+    ACTIVE --&gt; FROZEN : Временная заморозка
+    FROZEN --&gt; ACTIVE : Разморозка
+    ACTIVE --&gt; BLOCKED : Вечная блокировка
+    FROZEN --&gt; BLOCKED : Вечная блокировка
+    BLOCKED --&gt; [*]
+</code></pre>
+
+        <h3>2. Матрица переходов состояний</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">Текущий статус</th>
+<th align="center">Активация (SMS)</th>
+<th align="center">Заморозка</th>
+<th align="center">Разморозка</th>
+<th align="center">Вечная блокировка</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>1. INACTIVE</strong></td>
+<td align="center">✅ $\to$ <code>ACTIVE</code></td>
+<td align="center">❌ Недоступно</td>
+<td align="center">❌ Недоступно</td>
+<td align="center">❌ Недоступно</td>
+</tr>
+<tr>
+<td align="left"><strong>2. ACTIVE</strong></td>
+<td align="center">❌ Уже активна</td>
+<td align="center">✅ $\to$ <code>FROZEN</code></td>
+<td align="center">❌ Уже активна</td>
+<td align="center">✅ $\to$ <code>BLOCKED</code></td>
+</tr>
+<tr>
+<td align="left"><strong>3. FROZEN</strong></td>
+<td align="center">❌ Недоступно</td>
+<td align="center">❌ Уже заморожена</td>
+<td align="center">✅ $\to$ <code>ACTIVE</code></td>
+<td align="center">✅ $\to$ <code>BLOCKED</code></td>
+</tr>
+<tr>
+<td align="left"><strong>4. BLOCKED</strong></td>
+<td align="center">❌ Недоступно</td>
+<td align="center">❌ Недоступно</td>
+<td align="center">❌ Ошибка: Заблокирована</td>
+<td align="center">❌ Уже заблокирована</td>
+</tr>
+</tbody>
+</table>
+
+        <h3>3. Эталонный комплект тест-кейсов</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">ID</th>
+<th align="left">Начальное состояние</th>
+<th align="left">Событие / Действие</th>
+<th align="left">Тип теста</th>
+<th align="left">Ожидаемый статус и реакция</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>TC-ST-01</strong></td>
+<td align="left"><code>INACTIVE</code></td>
+<td align="left">Ввод верного SMS-кода</td>
+<td align="left">✅ Позитивный</td>
+<td align="left">Статус $\to$ <code>ACTIVE</code>, функционал покупок разблокирован</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-ST-02</strong></td>
+<td align="left"><code>ACTIVE</code></td>
+<td align="left">Клик «Заморозить карту»</td>
+<td align="left">✅ Позитивный</td>
+<td align="left">Статус $\to$ <code>FROZEN</code>, операции по карте отклоняются</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-ST-03</strong></td>
+<td align="left"><code>FROZEN</code></td>
+<td align="left">Клик «Разморозить карту»</td>
+<td align="left">✅ Позитивный</td>
+<td align="left">Статус $\to$ <code>ACTIVE</code>, операции снова доступны</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-ST-04</strong></td>
+<td align="left"><code>ACTIVE</code></td>
+<td align="left">Клик «Заблокировать навсегда»</td>
+<td align="left">✅ Позитивный</td>
+<td align="left">Статус $\to$ <code>BLOCKED</code>, карта аннулирована</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-ST-05</strong></td>
+<td align="left"><code>FROZEN</code></td>
+<td align="left">Клик «Заблокировать навсегда»</td>
+<td align="left">✅ Позитивный</td>
+<td align="left">Статус $\to$ <code>BLOCKED</code>, карта аннулирована</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-ST-06</strong></td>
+<td align="left"><code>INACTIVE</code></td>
+<td align="left">Попытка оплаты покупки / заморозки</td>
+<td align="left">❌ Негативный</td>
+<td align="left">Ошибка: «Карта не активирована», операция отклонена</td>
+</tr>
+<tr>
+<td align="left"><strong>TC-ST-07</strong></td>
+<td align="left"><code>FROZEN</code></td>
+<td align="left">Попытка списания средств (POS-терминал / онлайн)</td>
+<td align="left">❌ Негативный</td>
+<td align="left">Транзакция отклонена банком, статус остается <code>FROZEN</code></td>
+</tr>
+<tr>
+<td align="left"><strong>TC-ST-08</strong></td>
+<td align="left"><code>BLOCKED</code></td>
+<td align="left">Попытка разморозки через API <code>POST /cards/unfreeze</code></td>
+<td align="left">❌ Негативный</td>
+<td align="left">Ошибка 409 Conflict: «Карта заблокирована без возможности восстановления»</td>
+</tr>
+</tbody>
+</table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/test-design/06_pairwise_testing">Модулю 6: Попарное тестирование (Pairwise Testing)</a>, где научимся сокращать сотни комбинаций настроек и фильтров до десятка эффективных тестов!</p>

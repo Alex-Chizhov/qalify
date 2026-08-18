@@ -1,0 +1,309 @@
+<h1>Модуль 8: Опытные техники и эвристики (Error Guessing, SFDIPOT)</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Освоить методы поиска скрытых и коварных багов, о которых никогда не пишут в требованиях, научиться применять каталог типичных уязвимостей (Error Guessing), проводить структурированное исследовательское тестирование по тест-чартерам (SBTM) и применять мнемонику SFDIPOT Джеймса Баха.</p>
+</blockquote>
+<hr>
+
+<h2>1. Почему формальных требований всегда недостаточно?</h2>
+<p>Ни один аналитик в мире не пишет в техническом задании требования вроде:</p>
+<ul>
+<li><em>«Если пользователь быстро нажмет кнопку &quot;Купить&quot; 5 раз подряд, деньги должны списаться только 1 раз»</em>;</li>
+<li><em>«Если во время отправки формы отвалится Wi-Fi и включится мобильная сеть, приложение не должно упасть с белым экраном»</em>;</li>
+<li><em>«Если в поле &quot;Фамилия&quot; вставить символ апострофа (O'Connor), база данных не должна упасть с ошибкой SQL-синтаксиса»</em>.</li>
+</ul>
+<p>Для разработчика и аналитика эти сценарии неочевидны. Именно здесь проявляется мастерство QA-инженера через <strong>опытные (Experience-Based) техники тест-дизайна</strong>.</p>
+
+<hr>
+
+<h2>2. Каталог классических паттернов Error Guessing</h2>
+<p><strong>Предугадывание ошибок (Error Guessing)</strong> — это техника, в которой тестировщик использует свой опыт прошлых багов и интуицию для проектирования узконаправленных стресс-тестов:</p>
+
+<pre><code class="language-mermaid">graph TD
+    EG["Классические зоны багов (Error Guessing)"] --&gt; E1["1. Гонки данных и конкурентность (Race Conditions, двойные клики)"]
+    EG --&gt; E2["2. Инъекции и спецсимволы (&lt;script&gt;, кавычки, эмодзи, null)"]
+    EG --&gt; E3["3. Сетевые сбои (Обрыв сокета, медленный 3G, таймаут шлюза)"]
+    EG --&gt; E4["4. Границы времени (Смена суток 23:59:59, часовые пояса UTC)"]
+    EG --&gt; E5["5. Память и кэш (Устаревший LocalStorage, переполнение стека)"]
+</code></pre>
+
+<h3>Топ проверок из арсенала Senior QA:</h3>
+<table>
+<thead>
+<tr>
+<th align="left">Категория риска</th>
+<th align="left">Пример атаки / проверки</th>
+<th align="left">Опасность и типичный баг</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Быстрый дабл-клик</strong></td>
+<td align="left">Двойной или тройной клик по кнопке «Оплатить заказ»</td>
+<td align="left">Двойное списание средств или создание дубликата заказа (отсутствие Idempotency Key)</td>
+</tr>
+<tr>
+<td align="left"><strong>Кавычки и апострофы</strong></td>
+<td align="left">Ввод <code>O'Connor</code>, <code>"Test"</code>, <code>`DROP TABLE`</code></td>
+<td align="left">SQL-инъекция или краш парсера JSON из-за неэкранированных кавычек</td>
+</tr>
+<tr>
+<td align="left"><strong>Эмодзи и суррогаты</strong></td>
+<td align="left">Ввод 4-байтовых символов (<code>👩‍💻</code>, <code>🔥</code>, <code>🚀</code>)</td>
+<td align="left">Краш базы данных MySQL/PostgreSQL, если таблица настроена на кодировку <code>utf8</code> вместо <code>utf8mb4</code></td>
+</tr>
+<tr>
+<td align="left"><strong>Разрыв связи на шаге ответа</strong></td>
+<td align="left">Отправка запроса $\to$ искусственное отключение сети до получения ответа</td>
+<td align="left">Фронтенд показывает «Ошибка сети», но на бэкенде транзакция прошла. Пользователь повторяет платеж $\to$ дубль</td>
+</tr>
+<tr>
+<td align="left"><strong>Переполнение буфера обмена</strong></td>
+<td align="left">Вставка текста размером 5 МБ через Ctrl+V в текстовое поле</td>
+<td align="left">Зависание браузера или мобильного приложения, утечка памяти (Memory Leak)</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>3. Мнемоника SFDIPOT (James Bach / HTSM)</h2>
+<p>Когда вы тестируете незнакомый или сложный продукт без подробной документации, используйте всемирно признанную мнемоническую модель <strong>SFDIPOT</strong> (San Francisco Depot) Джеймса Баха:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Буква</th>
+<th align="left">Измерение (Dimension)</th>
+<th align="left">Что исследовать и проверять?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>S</strong></td>
+<td align="left"><strong>Structure</strong> (Структура)</td>
+<td align="left">Из каких файлов, модулей, библиотек и микросервисов состоит система? Зависимости, сторонние SDK.</td>
+</tr>
+<tr>
+<td align="left"><strong>F</strong></td>
+<td align="left"><strong>Function</strong> (Функции)</td>
+<td align="left">Что система умеет делать? Все кнопки, калькуляторы, расчеты, валидации и бизнес-логика.</td>
+</tr>
+<tr>
+<td align="left"><strong>D</strong></td>
+<td align="left"><strong>Data</strong> (Данные)</td>
+<td align="left">Чем оперирует система? Типы данных, форматы JSON/XML, пустые значения, гигантские файлы, спецсимволы.</td>
+</tr>
+<tr>
+<td align="left"><strong>I</strong></td>
+<td align="left"><strong>Interfaces</strong> (Интерфейсы)</td>
+<td align="left">Как система общается с внешним миром? Web UI, Mobile UI, REST/gRPC API, очереди Kafka, Webhook, CLI.</td>
+</tr>
+<tr>
+<td align="left"><strong>P</strong></td>
+<td align="left"><strong>Platform</strong> (Платформа)</td>
+<td align="left">На чем работает система? ОС (Windows/Linux/iOS/Android), браузеры, версии Node.js/Python, железо.</td>
+</tr>
+<tr>
+<td align="left"><strong>O</strong></td>
+<td align="left"><strong>Operations</strong> (Поведение пользователей)</td>
+<td align="left">Как пользователи взаимодействуют с системой? Опытные vs новички, хакеры, частые ошибки ввода, спешка.</td>
+</tr>
+<tr>
+<td align="left"><strong>T</strong></td>
+<td align="left"><strong>Time</strong> (Время и тайминги)</td>
+<td align="left">Таймауты сессий, задержки сети, часовые пояса UTC, високосные года, переход на летнее время, полночь (00:00:00).</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>4. Исследовательское тестирование и SBTM</h2>
+<p><strong>Исследовательское тестирование (Exploratory Testing)</strong> — это не хаотичный клик по экрану («обезьянье тестирование»), а одновременный процесс обучения, проектирования тестов и их выполнения.</p>
+<p>Для управления такими сессиями используется методология <strong>SBTM (Session-Based Test Management)</strong> на основе <strong>Тест-Чартеров (Test Charters)</strong>:</p>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>Шаблон Тест-Чартера:</strong><br>
+  <em>«Исследовать [Объект / Модуль] с помощью [Инструментов / Методов / Окружений] с целью обнаружить [Конкретные риски / Уязвимости / Поведение системы]»</em>
+</div>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Что такое Race Condition (состояние гонки) и как тестировщик может его спровоцировать при тестировании веб-приложения?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Race Condition</strong> — это дефект многопоточности, при котором результат операции зависит от случайного порядка выполнения параллельных запросов. Спровоцировать его можно: быстрым многократным нажатием на кнопку отправки формы (Double Submit), одновременной отправкой двух параллельных API-запросов на перевод одного и того же остатка средств с двух разных вкладок/устройств, или выполнением операции отмены заказа параллельно с его оплатой.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Для чего в мнемонике SFDIPOT выделено отдельное измерение Time (Время)? Приведите 2 примера дефектов, связанных со временем.</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Измерение <strong>Time</strong> фокусирует внимание на временных зависимостях, асинхронных задержках и календарных аномалиях.<br>
+        <em>Примеры дефектов:</em></p>
+        <ol>
+          <li><strong>Рассинхрон часовых поясов:</strong> Пользователь во Владивостоке оформляет заказ в 01:00 ночи 2 мая, а сервер в Москве сохраняет дату в базе как 1 мая 18:00 UTC, из-за чего скидка выходного дня не применяется.</li>
+          <li><strong>Таймаут истечения сессии:</strong> Пользователь заполнял длинную кредитную анкету 25 минут, нажал «Отправить», сессия истекла без предупреждения, и все введенные данные стерлись.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Чем профессиональное исследовательское тестирование отличается от хаотичного «Monkey Testing»?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Исследовательское тестирование</strong> имеет четкую цель, ограниченное время (time-boxed сессия 45–90 мин), основывается на гипотезах и структурированном тест-чартере (SBTM), использует эвристики и сопровождается подробным протоколированием найденных аномалий. «Monkey Testing» — это случайные, бессистемные клики без понимания бизнес-логики и целей.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+
+<h2>✍️ Практическое задание на составление проверок</h2>
+<blockquote>
+<p><strong>Задание:</strong> Составьте исследовательский Тест-Чартер (Test Charter) и чек-лист эвристических проверок (Error Guessing + SFDIPOT) для <strong>«Платежного шлюза ввода данных банковской карты»</strong>.</p>
+<p><strong>Ваша задача:</strong></p>
+<ol>
+<li>Напишите формулировку Тест-Чартера по шаблону.</li>
+<li>Составьте чек-лист из минимум 6 нестандартных проверок на основе предугадывания ошибок (гонки, спецсимволы, сеть, буфер обмена).</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение и разбор задания</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить ваш ответ с эталоном</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонный ответ">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонный Тест-Чартер и чек-лист Error Guessing:</span>
+      </div>
+      <div class="answer-content">
+        <h3>1. Формулировка Тест-Чартера (SBTM)</h3>
+        <p><strong>Чартер:</strong> <em>Исследовать форму ввода банковской карты и обработку платежа с помощью DevTools Network Throttling, эмуляции разрывов соединений и манипуляций с буфером обмена с целью обнаружить уязвимости к двойным списаниям, утечкам CVV в логах и некорректным состояниям при сбоях эквайринга.</em></p>
+
+        <h3>2. Эвристический чек-лист проверок (Error Guessing)</h3>
+        <table>
+<thead>
+<tr>
+<th align="left">ID</th>
+<th align="left">Проверка / Действие</th>
+<th align="left">Что проверяем / Риск</th>
+<th align="left">Ожидаемый результат</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>CHK-EG-01</strong></td>
+<td align="left">Быстрый 3-кратный клик по кнопке «Оплатить»</td>
+<td align="left">Защита от двойного списания (Double Submit / Race condition)</td>
+<td align="left">Кнопка блокируется после первого клика, отправляется ровно один HTTP-запрос с Idempotency Key</td>
+</tr>
+<tr>
+<td align="left"><strong>CHK-EG-02</strong></td>
+<td align="left">Вставка номера карты с пробелами и дефисами через Ctrl+V (<code>4276-3800 1234 5678</code>)</td>
+<td align="left">Корректность автоформатирования и очистки (Sanitization)</td>
+<td align="left">Символы дефисов и пробелов корректно удаляются, номер валидируется по алгоритму Луна</td>
+</tr>
+<tr>
+<td align="left"><strong>CHK-EG-03</strong></td>
+<td align="left">Ввод имени держателя карты с апострофом (<code>D'ANGELO</code>) и дефисом (<code>ANNA-MARIA</code>)</td>
+<td align="left">Поддержка сложных фамилий и экранирование спецсимволов</td>
+<td align="left">Имя принимается без ошибок валидации, передается в эквайринг в неизменном виде</td>
+</tr>
+<tr>
+<td align="left"><strong>CHK-EG-04</strong></td>
+<td align="left">Отключение интернета в момент показа спиннера «Обработка платежа...»</td>
+<td align="left">Обработка сетевого таймаута и неопределенного статуса</td>
+<td align="left">Приложение не зависает, сообщает «Проверяем статус платежа...», при восстановлении сети запрашивает актуальный статус из бэкенда</td>
+</tr>
+<tr>
+<td align="left"><strong>CHK-EG-05</strong></td>
+<td align="left">Проверка сетевых запросов и логов браузера/консоли</td>
+<td align="left">PCI-DSS безопасность: отсутствие CVV и полного номера карты в открытом виде</td>
+<td align="left">CVV/CVC нигде не сохраняется и не пишется в логи, номер карты маскируется (<code>4276 **** **** 5678</code>)</td>
+</tr>
+<tr>
+<td align="left"><strong>CHK-EG-06</strong></td>
+<td align="left">Ввод даты действия карты в прошлом месяце (<code>01/24</code>) и текущего месяца</td>
+<td align="left">Граничные значения срока действия карты</td>
+<td align="left">Просроченная карта подсвечивается ошибкой «Срок действия карты истек» до отправки запроса</td>
+</tr>
+</tbody>
+</table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к финальному <a href="#/course/test-design/09_final_project_and_cheatsheet">Модулю 9: Итоговый сквозной проект и Экспресс-шпаргалка</a>, где мы сведем все изученные техники воедино на реальном боевом проекте!</p>
