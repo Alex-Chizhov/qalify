@@ -29,11 +29,15 @@
 <p>Тест-дизайн не происходит в вакууме. В жизненном цикле тестирования (STLC — Software Testing Life Cycle) он занимает центральное место между анализом требований и выполнением тестов:</p>
 
 <pre><code class="language-mermaid">graph TD
-    A["1. Анализ требований (Requirement Analysis)"] --&gt; B["2. Тест-анализ (Test Analysis: ЧТО тестировать?)"]
-    B --&gt; C["3. Тест-дизайн (Test Design: КАК тестировать?)"]
-    C --&gt; D["4. Разработка тестов (Test Implementation: Тест-кейсы, Чек-листы, Автотесты)"]
-    D --&gt; E["5. Выполнение тестов (Test Execution: Ручные прогоны, CI/CD)"]
-    E --&gt; F["6. Оценка результатов и закрытие (Test Closure &amp; Reporting)"]
+    A["1. Анализ требований (Requirement Analysis)"] --> B["2. Тест-анализ (Test Analysis: ЧТО тестировать?)"]
+    B --> C["⭐ 3. Тест-дизайн (Test Design: КАК тестировать?)"]
+    C --> D["4. Разработка тестов (Test Implementation: Тест-кейсы, Чек-листы, Автотесты)"]
+    D --> E["5. Выполнение тестов (Test Execution: Ручные прогоны, CI/CD)"]
+    E --> F["6. Оценка результатов и закрытие (Test Closure & Reporting)"]
+
+    classDef default fill:#111827,stroke:#334155,stroke-width:1.5px,color:#f1f5f9;
+    classDef activeStep fill:#1e1b4b,stroke:#6366f1,stroke-width:2.5px,color:#ffffff;
+    class C activeStep;
 </code></pre>
 
 <h3>Разница между тест-анализом и тест-дизайном:</h3>
@@ -74,34 +78,46 @@
 <h2>3. Классификация техник тест-дизайна</h2>
 <p>Все техники тест-дизайна делятся на четыре большие категории в зависимости от того, на какую информацию опирается инженер:</p>
 
-<pre><code class="language-mermaid">flowchart LR
-    Root["🎯 <b>Техники тест-дизайна</b>"]
+<pre><code class="language-mermaid">flowchart TD
+    Root["🎯 <b>КЛАССИФИКАЦИЯ ТЕХНИК ТЕСТ-ДИЗАЙНА</b>"]
 
-    Root --> BB["⬛ <b>1. Black-Box</b><br/>(Черный ящик / Спецификационные)"]
-    Root --> WB["⬜ <b>2. White-Box</b><br/>(Белый ящик / Структурные)"]
-    Root --> GB["🔘 <b>3. Gray-Box</b><br/>(Серый ящик / Архитектурные)"]
-    Root --> EB["🧠 <b>4. Experience-Based</b><br/>(Опытные / Эвристические)"]
+    subgraph BB["⬛ 1. Black-Box (Черный ящик / Спецификационные)"]
+        direction TB
+        BB1["📊 Эквивалентное разделение (EP)"]
+        BB2["📏 Граничные значения (BVA)"]
+        BB3["📋 Таблицы решений (Decision Tables)"]
+        BB4["🔄 Диаграммы состояний (State Transition)"]
+        BB5["🎲 Попарное тестирование (Pairwise)"]
+        BB6["👤 Сценарии использования (Use Case)"]
+    end
 
-    BB --> BB1["📊 Эквивалентное разделение (EP)"]
-    BB --> BB2["📏 Граничные значения (BVA)"]
-    BB --> BB3["📋 Таблицы решений (Decision Tables)"]
-    BB --> BB4["🔄 Диаграммы состояний (State Transition)"]
-    BB --> BB5["🎲 Попарное тестирование (Pairwise)"]
-    BB --> BB6["👤 Сценарии использования (Use Case)"]
+    subgraph WB["⬜ 2. White-Box (Белый ящик / Структурные)"]
+        direction TB
+        WB1["📝 Покрытие операторов (Statement Coverage)"]
+        WB2["🌿 Покрытие ветвей (Branch Coverage)"]
+        WB3["🔀 Покрытие условий (Condition / MC-DC)"]
+        WB4["🛣️ Покрытие путей (Path Coverage)"]
+    end
 
-    WB --> WB1["📝 Покрытие операторов (Statement Coverage)"]
-    WB --> WB2["🌿 Покрытие ветвей (Branch Coverage)"]
-    WB --> WB3["🔀 Покрытие условий (Condition / MC-DC)"]
-    WB --> WB4["🛣️ Покрытие путей (Path Coverage)"]
+    subgraph GB["🔘 3. Gray-Box (Серый ящик / Архитектурные)"]
+        direction TB
+        GB1["🗄️ Проверка данных в БД (PostgreSQL / SQL)"]
+        GB2["📨 Шины событий и очереди (Apache Kafka)"]
+        GB3["⚡ Кэширование и API (Redis / REST / gRPC)"]
+    end
 
-    GB --> GB1["🗄️ Проверка данных в БД (PostgreSQL / SQL)"]
-    GB --> GB2["📨 Шины событий и очереди (Apache Kafka)"]
-    GB --> GB3["⚡ Кэширование и API (Redis / REST / gRPC)"]
+    subgraph EB["🧠 4. Experience-Based (Опытные / Эвристические)"]
+        direction TB
+        EB1["🔍 Предугадывание ошибок (Error Guessing)"]
+        EB2["🧭 Исследовательское тестирование (SBTM)"]
+        EB3["💡 Чек-листы и атаки (Checklists & Attacks)"]
+        EB4["🧩 Мнемоники и эвристики (SFDIPOT)"]
+    end
 
-    EB --> EB1["🔍 Предугадывание ошибок (Error Guessing)"]
-    EB --> EB2["🧭 Исследовательское тестирование (SBTM)"]
-    EB --> EB3["💡 Чек-листы и атаки (Checklists & Attacks)"]
-    EB --> EB4["🧩 Мнемоники и эвристики (SFDIPOT)"]
+    Root --> BB
+    Root --> WB
+    Root --> GB
+    Root --> EB
 
     classDef default fill:#111827,stroke:#334155,stroke-width:1.5px,color:#f1f5f9;
     classDef rootNode fill:#1e1b4b,stroke:#6366f1,stroke-width:2.5px,color:#ffffff;

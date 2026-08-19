@@ -18,16 +18,29 @@
 <h2>2. Анатомия сценария использования (Use Case)</h2>
 <p>Каждый качественный Use Case состоит из обязательных блоков:</p>
 
-<pre><code class="language-mermaid">graph TD
-    Actor["👤 Актор (Пользователь / Система)"] --&gt; Pre["1. Предусловия (Preconditions)"]
-    Pre --&gt; Happy["2. Основной поток (Happy Path)"]
-    Happy --&gt; Post["4. Постусловия (Postconditions)"]
+<pre><code class="language-mermaid">flowchart TD
+    Actor["👤 <b>Актор</b><br/>(Пользователь / Внешняя система)"] --> Pre["1. <b>Предусловия</b> (Preconditions)<br/>Базовое состояние системы"]
+    Pre --> Happy["⭐ 2. <b>Основной поток</b> (Happy Path / Main Flow)<br/>Идеальный сценарий достижения цели"]
+    Happy --> Post["4. <b>Успешные постусловия</b> (Postconditions)<br/>Цель достигнута, данные сохранены"]
     
-    Happy -.-&gt; Alt["3. Альтернативные потоки (Alternative Flows)"]
-    Happy -.-&gt; Exc["3. Потоки исключений (Exception Flows)"]
+    Happy -.->|"Ветвление"| Alt["3. <b>Альтернативные потоки</b> (Alternative Flows)<br/>Другие валидные пути к цели"]
+    Happy -.->|"Сбой / Ошибка"| Exc["3. <b>Потоки исключений</b> (Exception Flows)<br/>Ошибки, таймауты, отказы"]
     
-    Alt --&gt; Post
-    Exc --&gt; PostFail["Постусловия ошибки (Rollback)"]
+    Alt --> Post
+    Exc --> PostFail["❌ <b>Постусловия ошибки</b> (Rollback)<br/>Откат изменений, сообщение об ошибке"]
+
+    classDef default fill:#111827,stroke:#334155,stroke-width:1.5px,color:#f1f5f9;
+    classDef actorNode fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#ffffff;
+    classDef happyNode fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5;
+    classDef altNode fill:#0c2a4d,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe;
+    classDef excNode fill:#450a0a,stroke:#ef4444,stroke-width:2px,color:#fef2f2;
+    classDef postNode fill:#14532d,stroke:#22c55e,stroke-width:2px,color:#ffffff;
+
+    class Actor actorNode;
+    class Happy happyNode;
+    class Alt altNode;
+    class Exc,PostFail excNode;
+    class Post postNode;
 </code></pre>
 
 <ol>

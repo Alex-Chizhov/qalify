@@ -7,22 +7,35 @@
 <h2>1. Алгоритм выбора техники тест-дизайна</h2>
 <p>Используйте эту блок-схему при анализе любой новой функциональности или фичи на проекте:</p>
 
-<pre><code class="language-mermaid">graph TD
-    Start["Задача: Протестировать новую фичу / модуль"] --&gt; Q1{"Что представляет собой логика?"}
+<pre><code class="language-mermaid">flowchart TD
+    Start["🎯 <b>Задача: Протестировать новую фичу / модуль</b>"] --> Q1{"Какова природа логики?"}
 
-    Q1 --&gt;|"Числовые или строковые поля ввода, диапазоны"| T1["1. EP + BVA<br/>(Классы эквивалентности + Границы)"]
-    Q1 --&gt;|"Сложные ветвления, скидки, комбинации if-else"| T2["2. Decision Tables<br/>(Таблицы принятия решений)"]
-    Q1 --&gt;|"Объект с жизненным циклом и статусами"| T3["3. State Transition<br/>(Переходы состояний)"]
-    Q1 --&gt;|"Множество фильтров, настроек, кросс-платформа"| T4["4. Pairwise Testing<br/>(Попарное тестирование)"]
-    Q1 --&gt;|"Сквозной пользовательский путь и E2E сценарий"| T5["5. Use Case Testing<br/>(Сценарии использования)"]
+    Q1 -->|"Числовые / строковые поля, диапазоны"| T1["<b>1. EP + BVA</b><br/>Классы эквивалентности и границы"]
+    Q1 -->|"Ветвления, скидки, комбинации условий"| T2["<b>2. Decision Tables</b><br/>Таблицы принятия решений"]
+    Q1 -->|"Жизненный цикл объекта и статусы"| T3["<b>3. State Transition</b><br/>Диаграммы и матрицы состояний"]
+    Q1 -->|"Множество фильтров, кросс-платформа"| T4["<b>4. Pairwise Testing</b><br/>Попарные комбинации (PICT)"]
+    Q1 -->|"Сквозной пользовательский сценарий"| T5["<b>5. Use Case Testing</b><br/>Happy Path, Alternative & Exception"]
 
-    T1 --&gt; Check["Обязательный финальный шаг:"]
-    T2 --&gt; Check
-    T3 --&gt; Check
-    T4 --&gt; Check
-    T5 --&gt; Check
+    T1 --> Check["⭐ <b>Обязательный финальный шаг:</b>"]
+    T2 --> Check
+    T3 --> Check
+    T4 --> Check
+    T5 --> Check
 
-    Check --&gt; T6["6. Error Guessing &amp; SFDIPOT<br/>(Стресс-кейсы, гонки данных, сеть, уязвимости)"]
+    Check --> T6["🔥 <b>6. Error Guessing & SFDIPOT</b><br/>Атаки, гонки данных, спецсимволы, сетевые сбои, таймзоны"]
+
+    classDef default fill:#111827,stroke:#334155,stroke-width:1.5px,color:#f1f5f9;
+    classDef startNode fill:#1e1b4b,stroke:#6366f1,stroke-width:2.5px,color:#ffffff;
+    classDef qNode fill:#0f172a,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe;
+    classDef techNode fill:#1e293b,stroke:#818cf8,stroke-width:1.5px,color:#f8fafc;
+    classDef checkNode fill:#2e1065,stroke:#a855f7,stroke-width:2px,color:#faf5ff;
+    classDef finalNode fill:#064e3b,stroke:#10b981,stroke-width:2.5px,color:#ffffff;
+
+    class Start startNode;
+    class Q1 qNode;
+    class T1,T2,T3,T4,T5 techNode;
+    class Check checkNode;
+    class T6 finalNode;
 </code></pre>
 
 <hr>

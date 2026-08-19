@@ -23,11 +23,34 @@
 <h2>2. Научное обоснование: Исследование NIST (Правило 85/15)</h2>
 <p>В 2000-х годах Национальный институт стандартов и технологий США (<strong>NIST</strong>, исследователи D. Richard Kuhn и Wallace) проанализировали тысячи реальных багов в медицинском софте, браузерах, базах данных и операционных системах за 15 лет.</p>
 
-<pre><code class="language-mermaid">graph TD
-    Defects["Все комбинаторные дефекты ПО (100%)"] --&gt; D1["1 параметр (Single fault): ~65-70%<br/>(Обычные EP и BVA)"]
-    Defects --&gt; D2["2 параметра (2-way interaction): ~15-20%<br/>(Покрывается Pairwise!)"]
-    Defects --&gt; D3["3 параметра (3-way interaction): ~5-8%"]
-    Defects --&gt; D4["4+ параметров: &lt; 2% (Крайне редкие аномалии)"]
+<pre><code class="language-mermaid">flowchart TD
+    Total["📊 <b>ВСЕ КОМБИНАТОРНЫЕ ДЕФЕКТЫ ПО (100%)</b>"]
+
+    subgraph HighArea["🎯 КЛЮЧЕВАЯ ЗОНА: ~85–90% ВСЕХ ДЕФЕКТОВ"]
+        direction TB
+        D1["<b>1 параметр (Single-mode fault): ~65–70%</b><br/>• Покрывается базовыми техниками EP и BVA"]
+        D2["🔥 <b>2 параметра (2-way interaction): ~15–20%</b><br/>• <b>Полностью покрывается техникой Pairwise Testing!</b>"]
+    end
+
+    subgraph LowArea["⚙️ ЗОНА РЕДКИХ АНОМАЛИЙ: ~10–15%"]
+        direction TB
+        D3["<b>3 параметра (3-way interaction): ~5–8%</b><br/>• Требует 3-way combinatorial testing"]
+        D4["<b>4+ параметров (High-order): &lt; 2%</b><br/>• Крайне редкие краевые комбинации"]
+    end
+
+    Total ==> HighArea
+    Total -.-> LowArea
+
+    classDef default fill:#111827,stroke:#334155,stroke-width:1.5px,color:#f1f5f9;
+    classDef rootNode fill:#1e1b4b,stroke:#6366f1,stroke-width:2.5px,color:#ffffff;
+    classDef highSub fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5;
+    classDef pwNode fill:#14532d,stroke:#22c55e,stroke-width:2.5px,color:#ffffff;
+    classDef lowSub fill:#1e293b,stroke:#64748b,stroke-width:1.5px,color:#cbd5e1;
+
+    class Total rootNode;
+    class D2 pwNode;
+    class HighArea highSub;
+    class LowArea lowSub;
 </code></pre>
 
 <div class="tip-card" style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid var(--accent-emerald); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">

@@ -17,17 +17,39 @@
 <h2>2. Анатомия таблицы решений</h2>
 <p>Таблица решений состоит из 4 основных зон:</p>
 
-<pre><code class="language-mermaid">graph TD
-    subgraph DT["Структура таблицы решений (Decision Table)"]
-        Cond["1. Условия (Conditions) — Входы системы"] --- Rules["3. Правила (Rules 1..N) — Комбинации T / F"]
-        Rules --- Act["2. Действия (Actions) — Выходы / Реакция"]
+<pre><code class="language-mermaid">flowchart TD
+    subgraph DT["📋 4 ОСНОВНЫХ КВАДРАНТА ТАБЛИЦЫ РЕШЕНИЙ"]
+        direction TB
+        subgraph TopRow["ВХОДЫ (Условия и Флаги)"]
+            direction LR
+            C1["<b>1. Условия (Condition Stubs)</b><br/>Факторы, входные поля, флаги"]
+            C2["<b>2. Записи условий (Condition Entries)</b><br/>Правила: True / False, Да / Нет"]
+        end
+        subgraph BottomRow["ВЫХОДЫ (Действия и Реакции)"]
+            direction LR
+            A1["<b>3. Действия (Action Stubs)</b><br/>Возможные исходы и ошибки"]
+            A2["<b>4. Записи действий (Action Entries)</b><br/>Отклик системы: ✅ / ❌ / —"]
+        end
+        TopRow ==> BottomRow
     end
+
+    classDef default fill:#111827,stroke:#334155,stroke-width:1.5px,color:#f1f5f9;
+    classDef condNode fill:#0c2a4d,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe;
+    classDef ruleNode fill:#1e1b4b,stroke:#818cf8,stroke-width:2px,color:#e0e7ff;
+    classDef actNode fill:#2e1065,stroke:#a855f7,stroke-width:2px,color:#faf5ff;
+    classDef resNode fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5;
+
+    class C1 condNode;
+    class C2 ruleNode;
+    class A1 actNode;
+    class A2 resNode;
 </code></pre>
 
 <ol>
-<li><strong>Условия (Conditions / Causes):</strong> Входные переменные, параметры или флаги состояния (обычно булевы: <code>True / False</code> или <code>Да / Нет</code>).</li>
-<li><strong>Действия (Actions / Effects):</strong> Выходные результаты, изменения статусов, расчет сумм, показ сообщений.</li>
-<li><strong>Правила (Rules / Columns):</strong> Столбцы таблицы. Каждое правило представляет собой уникальную комбинацию входных условий и соответствующий набор действий.</li>
+<li><strong>Условия (Condition Stubs):</strong> Входные переменные, параметры или флаги состояния (например: <code>Возраст &ge; 21</code>, <code>Сумма &gt; 3 000</code>).</li>
+<li><strong>Записи условий (Condition Entries / Правила):</strong> Комбинации значений условий (<code>True / False</code> или <code>Да / Нет</code>) в столбцах-правилах ($R_1 \dots R_n$).</li>
+<li><strong>Действия (Action Stubs):</strong> Возможные реакции системы (одобрение, отказ, скидка, отправка SMS).</li>
+<li><strong>Записи действий (Action Entries):</strong> Отметки о срабатывании конкретных действий для каждого правила (<code>✅</code>, <code>❌</code> или <code>—</code>).</li>
 </ol>
 
 <h3>Сколько правил должно быть в полной таблице?</h3>

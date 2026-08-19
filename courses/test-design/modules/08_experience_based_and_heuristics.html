@@ -18,12 +18,33 @@
 <h2>2. Каталог классических паттернов Error Guessing</h2>
 <p><strong>Предугадывание ошибок (Error Guessing)</strong> — это техника, в которой тестировщик использует свой опыт прошлых багов и интуицию для проектирования узконаправленных стресс-тестов:</p>
 
-<pre><code class="language-mermaid">graph TD
-    EG["Классические зоны багов (Error Guessing)"] --&gt; E1["1. Гонки данных и конкурентность (Race Conditions, двойные клики)"]
-    EG --&gt; E2["2. Инъекции и спецсимволы (&lt;script&gt;, кавычки, эмодзи, null)"]
-    EG --&gt; E3["3. Сетевые сбои (Обрыв сокета, медленный 3G, таймаут шлюза)"]
-    EG --&gt; E4["4. Границы времени (Смена суток 23:59:59, часовые пояса UTC)"]
-    EG --&gt; E5["5. Память и кэш (Устаревший LocalStorage, переполнение стека)"]
+<pre><code class="language-mermaid">flowchart TD
+    Root["🧠 <b>КАТАЛОГ КЛАССИЧЕСКИХ ПАТТЕРНОВ ERROR GUESSING</b>"]
+
+    subgraph Col1["⚡ Поведение, Сеть и Ресурсы"]
+        direction TB
+        E1["<b>1. Гонки данных и конкурентность</b><br/>• Double-click, Race Conditions, потеря идемпотентности"]
+        E3["<b>3. Сетевые сбои и задержки</b><br/>• Обрыв сокета, медленный 3G/LTE, таймаут шлюза 504"]
+        E5["<b>5. Память, хранилище и кэш</b><br/>• Устаревший LocalStorage, Memory Leaks, переполнение"]
+    end
+
+    subgraph Col2["🛡️ Данные, Безопасность и Время"]
+        direction TB
+        E2["<b>2. Инъекции и спецсимволы</b><br/>• XSS &lt;script&gt;, SQL-кавычки, 4-байтовые эмодзи 👩‍💻, null"]
+        E4["<b>4. Границы времени и таймзоны</b><br/>• Смена суток 23:59:59, високосный год 29 февраля, UTC vs MSK"]
+    end
+
+    Root --> Col1
+    Root --> Col2
+
+    classDef default fill:#111827,stroke:#334155,stroke-width:1.5px,color:#f1f5f9;
+    classDef rootNode fill:#1e1b4b,stroke:#6366f1,stroke-width:2.5px,color:#ffffff;
+    classDef col1Sub fill:#0c2a4d,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe;
+    classDef col2Sub fill:#4a044e,stroke:#f472b6,stroke-width:2px,color:#fdf2f8;
+
+    class Root rootNode;
+    class Col1 col1Sub;
+    class Col2 col2Sub;
 </code></pre>
 
 <h3>Топ проверок из арсенала Senior QA:</h3>

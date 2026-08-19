@@ -27,12 +27,30 @@ else:
 <h2>2. 2-точечный vs 3-точечный BVA (по стандарту ISTQB)</h2>
 <p>В практике тестирования и сертификации ISTQB выделяют два основных подхода к выбору граничных точек:</p>
 
-<pre><code class="language-mermaid">graph TD
-    subgraph Range["Диапазон: от Min до Max"]
-        L_Out["Min - 1 (Вне)"] --- L_Bound["Min (Граница)"] --- L_In["Min + 1 (Внутри)"]
-        L_In -.- R_In["Max - 1 (Внутри)"]
-        R_In --- R_Bound["Max (Граница)"] --- R_Out["Max + 1 (Вне)"]
+<pre><code class="language-mermaid">flowchart LR
+    subgraph Axis["📏 ЧИСЛОВАЯ ОСЬ: ДИАПАЗОН [ Min ... Max ]"]
+        direction LR
+        L_Out["❌ <b>Min - 1</b><br/>(Вне)"]
+        L_Bound["🎯 <b>Min</b><br/>(Нижняя граница)"]
+        L_In["✅ <b>Min + 1</b><br/>(Внутри)"]
+        Mid["... <b>Рабочая зона</b> ..."]
+        R_In["✅ <b>Max - 1</b><br/>(Внутри)"]
+        R_Bound["🎯 <b>Max</b><br/>(Верхняя граница)"]
+        R_Out["❌ <b>Max + 1</b><br/>(Вне)"]
+
+        L_Out --> L_Bound --> L_In -.-> Mid -.-> R_In --> R_Bound --> R_Out
     end
+
+    classDef default fill:#111827,stroke:#334155,stroke-width:1.5px,color:#f1f5f9;
+    classDef boundaryNode fill:#1e1b4b,stroke:#6366f1,stroke-width:2.5px,color:#ffffff;
+    classDef validNode fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5;
+    classDef invalidNode fill:#450a0a,stroke:#ef4444,stroke-width:2px,color:#fef2f2;
+    classDef midNode fill:#0f172a,stroke:#3b82f6,stroke-dasharray: 4 4,color:#93c5fd;
+
+    class L_Bound,R_Bound boundaryNode;
+    class L_In,R_In validNode;
+    class L_Out,R_Out invalidNode;
+    class Mid midNode;
 </code></pre>
 
 <h3>1. Двухточечный подход (2-point BVA / ISTQB Foundation Level)</h3>

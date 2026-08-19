@@ -12,11 +12,20 @@
 
 <p>Следовательно, нам <strong>достаточно протестировать ровно одно значение из каждого класса</strong> вместо сотен и тысяч бессмысленных проверок.</p>
 
-<pre><code class="language-mermaid">graph LR
-    Input["Все возможные входные данные (-∞ ... +∞)"] --&gt; ClassInvLeft["Невалидный класс 1:<br/>Числа &lt; 18 (напр. 10)"]
-    Input --&gt; ClassVal["Валидный класс:<br/>Числа 18..65 (напр. 30)"]
-    Input --&gt; ClassInvRight["Невалидный класс 2:<br/>Числа &gt; 65 (напр. 80)"]
-    Input --&gt; ClassType["Невалидный класс 3:<br/>Нечисловые символы ('abc', null)"]
+<pre><code class="language-mermaid">flowchart LR
+    Input["🎯 <b>Все входные данные</b><br/>(-∞ ... +∞)"] --> ClassInvLeft["❌ <b>Невалидный класс 1</b><br/>Числа &lt; 18 (напр. 10)"]
+    Input --> ClassVal["✅ <b>Валидный класс</b><br/>Числа 18..65 (напр. 30)"]
+    Input --> ClassInvRight["❌ <b>Невалидный класс 2</b><br/>Числа &gt; 65 (напр. 80)"]
+    Input --> ClassType["❌ <b>Невалидный класс 3</b><br/>Нечисловой ввод ('abc', null)"]
+
+    classDef default fill:#111827,stroke:#334155,stroke-width:1.5px,color:#f1f5f9;
+    classDef inputNode fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#ffffff;
+    classDef validNode fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5;
+    classDef invalidNode fill:#450a0a,stroke:#ef4444,stroke-width:2px,color:#fef2f2;
+
+    class Input inputNode;
+    class ClassVal validNode;
+    class ClassInvLeft,ClassInvRight,ClassType invalidNode;
 </code></pre>
 
 <h3>Валидные и невалидные классы:</h3>

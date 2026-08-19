@@ -247,23 +247,160 @@ document.addEventListener('DOMContentLoaded', async () => {
         lineColor: '#06b6d4',
         secondaryColor: '#1e293b',
         tertiaryColor: '#111827',
-        fontFamily: 'Inter, -apple-system, sans-serif',
-        fontSize: '16px'
+        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        fontSize: '15px'
       },
       flowchart: {
-        useMaxWidth: true,
+        useMaxWidth: false,
         htmlLabels: true,
         curve: 'basis',
-        nodeSpacing: 45,
-        rankSpacing: 45
+        nodeSpacing: 40,
+        rankSpacing: 40
       },
       securityLevel: 'loose'
     });
   }
 
-  // Render Mermaid diagrams inside container
+  // Fullscreen Diagram Modal Singleton
+  let mermaidModal = null;
+  let activeModalCanvas = null;
+  let modalZoomLevel = 1.0;
+
+  function initMermaidModal() {
+    if (document.getElementById('mermaidModalOverlay')) return;
+
+    mermaidModal = document.createElement('div');
+    mermaidModal.id = 'mermaidModalOverlay';
+    mermaidModal.className = 'mermaid-modal-overlay';
+    mermaidModal.innerHTML = `
+      <div class="mermaid-modal-header">
+        <div class="mermaid-modal-title">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+            <line x1="3" y1="9" x2="21" y2="9"></line>
+            <line x1="9" y1="21" x2="9" y2="9"></line>
+          </svg>
+          <span>Интерактивная схема (Полноэкранный режим)</span>
+        </div>
+        <div class="mermaid-modal-controls">
+          <button type="button" id="modalBtnZoomOut" class="mermaid-btn" title="Уменьшить (-)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="8"></circle><line x1="8" y1="11" x2="14" y2="11"></line></svg>
+          </button>
+          <button type="button" id="modalBtnReset" class="mermaid-btn" title="Сбросить масштаб (100%)">
+            <span id="modalZoomText">100%</span>
+          </button>
+          <button type="button" id="modalBtnZoomIn" class="mermaid-btn" title="Увеличить (+)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="8"></circle><line x1="11" y1="8" x2="11" y2="14"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>
+          </button>
+          <button type="button" id="modalBtnClose" class="mermaid-btn mermaid-btn-fullscreen" title="Закрыть (Esc)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            <span>Закрыть</span>
+          </button>
+        </div>
+      </div>
+      <div class="mermaid-modal-body" id="mermaidModalBody">
+        <div class="mermaid-canvas" id="mermaidModalCanvas"></div>
+      </div>
+    `;
+    document.body.appendChild(mermaidModal);
+
+    const bodyEl = document.getElementById('mermaidModalBody');
+    activeModalCanvas = document.getElementById('mermaidModalCanvas');
+    const zoomText = document.getElementById('modalZoomText');
+
+    function applyModalZoom(level) {
+      modalZoomLevel = Math.max(0.4, Math.min(3.5, level));
+      if (activeModalCanvas) {
+        activeModalCanvas.style.transform = `scale(${modalZoomLevel})`;
+      }
+      if (zoomText) {
+        zoomText.textContent = `${Math.round(modalZoomLevel * 100)}%`;
+      }
+    }
+
+    document.getElementById('modalBtnZoomIn')?.addEventListener('click', () => applyModalZoom(modalZoomLevel + 0.2));
+    document.getElementById('modalBtnZoomOut')?.addEventListener('click', () => applyModalZoom(modalZoomLevel - 0.2));
+    document.getElementById('modalBtnReset')?.addEventListener('click', () => applyModalZoom(1.0));
+
+    function closeModal() {
+      mermaidModal.classList.remove('active');
+      document.body.style.overflow = '';
+      if (activeModalCanvas) activeModalCanvas.innerHTML = '';
+    }
+
+    document.getElementById('modalBtnClose')?.addEventListener('click', closeModal);
+
+    mermaidModal.addEventListener('click', (e) => {
+      if (e.target === mermaidModal || e.target === bodyEl) {
+        closeModal();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (!mermaidModal.classList.contains('active')) return;
+      if (e.key === 'Escape') {
+        closeModal();
+      } else if (e.key === '+' || e.key === '=') {
+        applyModalZoom(modalZoomLevel + 0.2);
+      } else if (e.key === '-' || e.key === '_') {
+        applyModalZoom(modalZoomLevel - 0.2);
+      } else if (e.key === '0') {
+        applyModalZoom(1.0);
+      }
+    });
+
+    // Pan / Drag inside modal
+    let isDragging = false;
+    let startX = 0, startY = 0;
+    let scrollLeft = 0, scrollTop = 0;
+
+    bodyEl.addEventListener('mousedown', (e) => {
+      if (e.target.closest('button')) return;
+      isDragging = true;
+      startX = e.pageX - bodyEl.offsetLeft;
+      startY = e.pageY - bodyEl.offsetTop;
+      scrollLeft = bodyEl.scrollLeft;
+      scrollTop = bodyEl.scrollTop;
+    });
+
+    window.addEventListener('mouseup', () => {
+      isDragging = false;
+    });
+
+    bodyEl.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+      e.preventDefault();
+      const x = e.pageX - bodyEl.offsetLeft;
+      const y = e.pageY - bodyEl.offsetTop;
+      bodyEl.scrollLeft = scrollLeft - (x - startX);
+      bodyEl.scrollTop = scrollTop - (y - startY);
+    });
+
+    // Mouse wheel zoom in modal
+    bodyEl.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      applyModalZoom(modalZoomLevel + delta);
+    }, { passive: false });
+  }
+
+  function openDiagramModal(svgMarkup) {
+    initMermaidModal();
+    if (!mermaidModal || !activeModalCanvas) return;
+    activeModalCanvas.innerHTML = svgMarkup;
+    modalZoomLevel = 1.0;
+    activeModalCanvas.style.transform = 'scale(1)';
+    const zoomText = document.getElementById('modalZoomText');
+    if (zoomText) zoomText.textContent = '100%';
+    mermaidModal.classList.add('active');
+    document.body.style.overflow = 'hidden';
+  }
+
+  // Render Mermaid diagrams inside container with rich interactive controls
   async function renderMermaidDiagrams(container) {
     if (!container || !window.mermaid) return;
+
+    initMermaidModal();
 
     const mermaidCodeBlocks = container.querySelectorAll('pre code.language-mermaid, pre code.lang-mermaid, pre code[class*="mermaid"]');
     const allCodeBlocks = container.querySelectorAll('pre code');
@@ -289,13 +426,107 @@ document.addEventListener('DOMContentLoaded', async () => {
       rawDiagram = rawDiagram.replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
       const uniqueId = 'mermaid_' + Math.random().toString(36).substring(2, 9) + '_' + i;
 
-      const wrapper = document.createElement('div');
-      wrapper.className = 'mermaid-diagram';
-
       try {
         const { svg } = await window.mermaid.render(uniqueId, rawDiagram);
-        wrapper.innerHTML = svg;
-        preEl.parentNode.replaceChild(wrapper, preEl);
+
+        const card = document.createElement('div');
+        card.className = 'mermaid-card';
+        card.innerHTML = `
+          <div class="mermaid-card-header">
+            <span class="mermaid-card-badge">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="3" y1="9" x2="21" y2="9"></line>
+                <line x1="9" y1="21" x2="9" y2="9"></line>
+              </svg>
+              Интерактивная схема
+            </span>
+            <div class="mermaid-card-actions">
+              <button type="button" class="mermaid-btn btn-zoom-out" title="Уменьшить (-)">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="8"></circle><line x1="8" y1="11" x2="14" y2="11"></line></svg>
+              </button>
+              <button type="button" class="mermaid-btn btn-reset-zoom" title="Сбросить масштаб (100%)">
+                <span class="card-zoom-text">100%</span>
+              </button>
+              <button type="button" class="mermaid-btn btn-zoom-in" title="Увеличить (+)">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="8"></circle><line x1="11" y1="8" x2="11" y2="14"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>
+              </button>
+              <button type="button" class="mermaid-btn mermaid-btn-fullscreen btn-expand-modal" title="Развернуть на весь экран">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path></svg>
+                <span>Во весь экран</span>
+              </button>
+            </div>
+          </div>
+          <div class="mermaid-viewport">
+            <div class="mermaid-canvas">${svg}</div>
+          </div>
+        `;
+
+        // Attach Interactive In-Card Zoom & Pan Logic
+        const viewport = card.querySelector('.mermaid-viewport');
+        const canvas = card.querySelector('.mermaid-canvas');
+        const zoomText = card.querySelector('.card-zoom-text');
+        const btnZoomIn = card.querySelector('.btn-zoom-in');
+        const btnZoomOut = card.querySelector('.btn-zoom-out');
+        const btnReset = card.querySelector('.btn-reset-zoom');
+        const btnExpand = card.querySelector('.btn-expand-modal');
+
+        let zoom = 1.0;
+
+        function updateZoom(newZoom) {
+          zoom = Math.max(0.6, Math.min(2.5, newZoom));
+          canvas.style.transform = `scale(${zoom})`;
+          if (zoomText) zoomText.textContent = `${Math.round(zoom * 100)}%`;
+        }
+
+        btnZoomIn?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          updateZoom(zoom + 0.15);
+        });
+
+        btnZoomOut?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          updateZoom(zoom - 0.15);
+        });
+
+        btnReset?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          updateZoom(1.0);
+        });
+
+        btnExpand?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openDiagramModal(svg);
+        });
+
+        // Mouse Drag to Pan inside card viewport
+        let cardDragging = false;
+        let cStartX = 0, cStartY = 0;
+        let cScrollLeft = 0, cScrollTop = 0;
+
+        viewport.addEventListener('mousedown', (e) => {
+          if (e.target.closest('button')) return;
+          cardDragging = true;
+          cStartX = e.pageX - viewport.offsetLeft;
+          cStartY = e.pageY - viewport.offsetTop;
+          cScrollLeft = viewport.scrollLeft;
+          cScrollTop = viewport.scrollTop;
+        });
+
+        window.addEventListener('mouseup', () => {
+          cardDragging = false;
+        });
+
+        viewport.addEventListener('mousemove', (e) => {
+          if (!cardDragging) return;
+          e.preventDefault();
+          const x = e.pageX - viewport.offsetLeft;
+          const y = e.pageY - viewport.offsetTop;
+          viewport.scrollLeft = cScrollLeft - (x - cStartX);
+          viewport.scrollTop = cScrollTop - (y - cStartY);
+        });
+
+        preEl.parentNode.replaceChild(card, preEl);
       } catch (renderErr) {
         console.warn('Mermaid individual render error:', renderErr);
         const tempEl = document.getElementById(uniqueId);
