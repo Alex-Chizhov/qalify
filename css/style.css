@@ -2307,32 +2307,36 @@ body::after {
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5), 0 0 25px rgba(6, 182, 212, 0.2);
 }
 
-.mermaid {
+.mermaid,
+.mermaid-diagram {
   width: 100%;
-  display: flex;
-  justify-content: center;
-  text-align: center;
 }
 
-.mermaid svg {
+.mermaid svg,
+.mermaid-diagram svg {
   max-width: 100% !important;
   height: auto !important;
+  min-height: 180px;
   font-family: var(--font-body) !important;
 }
 
 .mermaid text,
 .mermaid .nodeLabel,
-.mermaid .label {
+.mermaid .label,
+.mermaid-diagram text,
+.mermaid-diagram .nodeLabel,
+.mermaid-diagram .label {
   font-family: var(--font-body) !important;
-  font-size: 15.5px !important;
-  font-weight: 600 !important;
+  font-size: 14.5px !important;
+  font-weight: 500 !important;
   color: #ffffff !important;
   fill: #ffffff !important;
 }
 
-.mermaid .edgeLabel {
+.mermaid .edgeLabel,
+.mermaid-diagram .edgeLabel {
   font-family: var(--font-body) !important;
-  font-size: 14px !important;
+  font-size: 13.5px !important;
   font-weight: 600 !important;
   color: var(--accent-cyan) !important;
   fill: var(--accent-cyan) !important;
@@ -2343,7 +2347,12 @@ body::after {
 .mermaid .node rect,
 .mermaid .node circle,
 .mermaid .node polygon,
-.mermaid .node path {
+.mermaid .node path,
+.mermaid-diagram .node rect,
+.mermaid-diagram .node circle,
+.mermaid-diagram .node polygon,
+.mermaid-diagram .node path {
   stroke-width: 2px !important;
 }
+
 

@@ -74,26 +74,47 @@
 <h2>3. Классификация техник тест-дизайна</h2>
 <p>Все техники тест-дизайна делятся на четыре большие категории в зависимости от того, на какую информацию опирается инженер:</p>
 
-<pre><code class="language-mermaid">graph TD
-    Root["Техники тест-дизайна"] --&gt; BB["1. Black-Box (Черный ящик / Спецификационные)"]
-    Root --&gt; WB["2. White-Box (Белый ящик / Структурные)"]
-    Root --&gt; GB["3. Gray-Box (Серый ящик / Архитектурные)"]
-    Root --&gt; EB["4. Experience-Based (Опытные / Эвристические)"]
+<pre><code class="language-mermaid">flowchart LR
+    Root["🎯 <b>Техники тест-дизайна</b>"]
 
-    BB --&gt; BB1["Эквивалентное разделение (EP)"]
-    BB --&gt; BB2["Граничные значения (BVA)"]
-    BB --&gt; BB3["Таблицы решений (Decision Tables)"]
-    BB --&gt; BB4["Диаграммы состояний (State Transition)"]
-    BB --&gt; BB5["Попарное тестирование (Pairwise)"]
-    BB --&gt; BB6["Сценарии использования (Use Case)"]
+    Root --> BB["⬛ <b>1. Black-Box</b><br/>(Черный ящик / Спецификационные)"]
+    Root --> WB["⬜ <b>2. White-Box</b><br/>(Белый ящик / Структурные)"]
+    Root --> GB["🔘 <b>3. Gray-Box</b><br/>(Серый ящик / Архитектурные)"]
+    Root --> EB["🧠 <b>4. Experience-Based</b><br/>(Опытные / Эвристические)"]
 
-    WB --&gt; WB1["Покрытие операторов (Statement Coverage)"]
-    WB --&gt; WB2["Покрытие ветвей (Branch Coverage)"]
-    WB --&gt; WB3["Покрытие условий (Condition/MC-DC)"]
+    BB --> BB1["📊 Эквивалентное разделение (EP)"]
+    BB --> BB2["📏 Граничные значения (BVA)"]
+    BB --> BB3["📋 Таблицы решений (Decision Tables)"]
+    BB --> BB4["🔄 Диаграммы состояний (State Transition)"]
+    BB --> BB5["🎲 Попарное тестирование (Pairwise)"]
+    BB --> BB6["👤 Сценарии использования (Use Case)"]
 
-    EB --&gt; EB1["Предугадывание ошибок (Error Guessing)"]
-    EB --&gt; EB2["Исследовательское тестирование (Exploratory / SBTM)"]
-    EB --&gt; EB3["Мнемоники и эвристики (SFDIPOT)"]
+    WB --> WB1["📝 Покрытие операторов (Statement Coverage)"]
+    WB --> WB2["🌿 Покрытие ветвей (Branch Coverage)"]
+    WB --> WB3["🔀 Покрытие условий (Condition / MC-DC)"]
+    WB --> WB4["🛣️ Покрытие путей (Path Coverage)"]
+
+    GB --> GB1["🗄️ Проверка данных в БД (PostgreSQL / SQL)"]
+    GB --> GB2["📨 Шины событий и очереди (Apache Kafka)"]
+    GB --> GB3["⚡ Кэширование и API (Redis / REST / gRPC)"]
+
+    EB --> EB1["🔍 Предугадывание ошибок (Error Guessing)"]
+    EB --> EB2["🧭 Исследовательское тестирование (SBTM)"]
+    EB --> EB3["💡 Чек-листы и атаки (Checklists & Attacks)"]
+    EB --> EB4["🧩 Мнемоники и эвристики (SFDIPOT)"]
+
+    classDef default fill:#111827,stroke:#334155,stroke-width:1.5px,color:#f1f5f9;
+    classDef rootNode fill:#1e1b4b,stroke:#6366f1,stroke-width:2.5px,color:#ffffff;
+    classDef catBB fill:#0c2a4d,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe;
+    classDef catWB fill:#1e293b,stroke:#94a3b8,stroke-width:2px,color:#f8fafc;
+    classDef catGB fill:#2e1065,stroke:#a855f7,stroke-width:2px,color:#faf5ff;
+    classDef catEB fill:#4a044e,stroke:#f472b6,stroke-width:2px,color:#fdf2f8;
+
+    class Root rootNode;
+    class BB catBB;
+    class WB catWB;
+    class GB catGB;
+    class EB catEB;
 </code></pre>
 
 <h3>1. Черный ящик (Black-Box / Спецификационные техники)</h3>
