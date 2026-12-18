@@ -11,7 +11,7 @@
 ## 📌 Ключевые разделы и материалы
 
 ### 🎓 Интерактивные курсы
-* [**Тестирование данных и автоматизация ETL-процессов**](https://qalify.ru/#/course/data-etl-testing/01_intro_and_etl_pipeline_testing) — 10 интерактивных модулей с упором на автоматизацию: пирамида тестирования данных, SQL-сверки, SCD Type 2, встроенные проверки на Python (`Pydantic`, `Pandera`, `Great Expectations`, `Soda Core`, `DuckDB`), автотесты на `PyTest` + `testcontainers`, `dbt`, Quality Gates в `Airflow`/`Prefect`, CI/CD и сквозной проект со шпаргалкой.
+* [**Тестирование данных и автоматизация ETL-процессов**](https://qalify.ru/#/course/data-etl-testing/01_intro_to_data_and_data_testing) — 11 интерактивных модулей с упором на автоматизацию: от основ работы с данными, Data Quality и архитектуры DWH до SQL-сверок, SCD Type 2, встроенных проверок на Python (`Pydantic`, `Pandera`, `Great Expectations`, `Soda Core`, `DuckDB`), автотестов на `PyTest` + `testcontainers`, `dbt`, Quality Gates в `Airflow`/`Prefect`, CI/CD и сквозного проекта со шпаргалкой.
 * [**Техники тест-дизайна: Практика для QA-инженеров**](https://qalify.ru/#/course/test-design/01_intro_and_fundamentals) — 9 интерактивных модулей по ключевым техникам тест-дизайна (EP, BVA, таблицы решений, переходы состояний, Pairwise, Use Cases, эвристики) с практическими заданиями и эталонными решениями.
 * [**Apache Kafka: От Новичка до Проектирования Систем**](https://qalify.ru/#/course/kafka/01_intro_and_concepts) — 8 интерактивных модулей с практикой в CLI, кодом на Python, развертыванием кластера KRaft в Docker и вопросами для самопроверки.
 

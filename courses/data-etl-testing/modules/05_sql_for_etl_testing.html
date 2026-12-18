@@ -1,4 +1,4 @@
-<h1>Модуль 4: SQL для тестирования ETL — сверки и поиск аномалий</h1>
+<h1>Модуль 5: SQL для тестирования ETL — сверки и поиск аномалий</h1>
 <blockquote>
 <p>🎯 <strong>Цель модуля</strong>: Освоить боевые SQL-паттерны для тестирования ETL/ELT-пайплайнов (на примере PostgreSQL): сверку Source vs Target (<em>Reconciliation</em>), поиск дублей и «сирот», построчное сравнение через <code>EXCEPT</code> и <code>FULL OUTER JOIN</code>, а также проверки с оконными функциями (<code>ROW_NUMBER</code>, <code>LAG</code>, <code>LEAD</code>). Все эти запросы напрямую ложатся в автотесты на <code>PyTest</code>, <code>Soda</code> и <code>dbt</code>.</p>
 </blockquote>
@@ -275,4 +275,4 @@ WHERE t.order_id IS NULL
 </ol>
 
 <hr>
-<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/05_transformations_and_scd">Модулю 5: Тестирование трансформаций, бизнес-правил и SCD</a>, где разберём самые коварные ловушки очистки данных, таймзон и исторических измерений SCD Type 1/2/3.</p>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/06_transformations_and_scd">Модулю 6: Тестирование трансформаций, бизнес-правил и SCD</a>, где разберём самые коварные ловушки очистки данных, таймзон и исторических измерений SCD Type 1/2/3.</p>

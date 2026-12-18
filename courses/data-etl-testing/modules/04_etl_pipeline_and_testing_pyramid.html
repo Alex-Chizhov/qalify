@@ -1,4 +1,4 @@
-<h1>Модуль 1: Введение — как тестировать ETL-пайплайн целиком</h1>
+<h1>Модуль 4: Устройство ETL/ELT-пайплайна и пирамида тестирования</h1>
 <blockquote>
 <p>🎯 <strong>Цель модуля</strong>: Понять, чем тестирование данных и ETL-пайплайнов отличается от классического функционального QA, разобрать жизненный цикл <code>Extract → Transform → Load</code>, сравнить подходы ETL и ELT, а также освоить <strong>пирамиду тестирования данных</strong> — карту проверок, которая позволяет автоматизировать контроль качества на каждом этапе конвейера.</p>
 </blockquote>
@@ -192,7 +192,7 @@
 </ul>
 
 <div class="tip-card" style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid #10b981; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
-  <strong>✅ Фокус этого курса:</strong> В модулях 02–06 мы разберём фундамент (DWH, Data Quality, SQL-сверки, трансформации, SCD, инкременты и сбои), а в модулях 07–10 полностью сосредоточимся на <strong>промышленной автоматизации</strong>: встраивании проверок прямо в Python ETL-код, автотестах на <code>PyTest</code> + <code>testcontainers</code>, тестах в <code>dbt</code>, Quality Gates в <code>Airflow</code> и сборке полноценного CI/CD.
+  <strong>✅ Фокус следующих модулей:</strong> В модулях 05–07 мы разберём SQL-сверки, трансформации, SCD, инкременты и сбои, а в модулях 08–11 полностью сосредоточимся на <strong>промышленной автоматизации</strong>: встраивании проверок прямо в Python ETL-код, автотестах на <code>PyTest</code> + <code>testcontainers</code>, тестах в <code>dbt</code>, Quality Gates в <code>Airflow</code> и сборке полноценного CI/CD.
 </div>
 
 <hr>
@@ -282,4 +282,4 @@
 </ol>
 
 <hr>
-<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/02_dwh_architecture_and_schemas">Модулю 2: Архитектура DWH и моделирование данных</a>, где разберём слои хранилища, схемы «Звезда» и «Снежинка», факты, измерения и ключи.</p>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/05_sql_for_etl_testing">Модулю 5: SQL для тестирования ETL: сверки и поиск аномалий</a>, где напишем боевые запросы Reconciliation, найдём потерянные строки, дубли и «сирот».</p>

@@ -1,4 +1,4 @@
-<h1>Модуль 8: Автоматизация тестирования ETL на PyTest и стендах</h1>
+<h1>Модуль 9: Автоматизация тестирования ETL на PyTest и стендах</h1>
 <blockquote>
 <p>🎯 <strong>Цель модуля</strong>: Собрать промышленную архитектуру автотестов для ETL-пайплайна на <strong><code>pytest</code></strong>: научиться писать быстрые unit-тесты трансформаций, генерировать тестовые и граничные данные (<code>Faker</code>, фабрики, Golden Datasets), сравнивать DataFrames (<code>assert_frame_equal</code>, <code>chispa</code>), поднимать изолированные стенды в <strong><code>testcontainers</code></strong> (PostgreSQL) и автоматизировать <strong>тест идемпотентности</strong>.</p>
 </blockquote>
@@ -211,7 +211,7 @@ def test_load_is_idempotent_on_retry(pg_engine):
 
 <h2>✍️ Практическое задание: напишите автотест Circuit Breaker</h2>
 <blockquote>
-<p><strong>Задание:</strong> Используя функцию <code>extract_with_quarantine</code> из Модуля 7 и фабрику <code>make_order</code>, напишите два <code>pytest</code>-теста:</p>
+<p><strong>Задание:</strong> Используя функцию <code>extract_with_quarantine</code> из Модуля 8 и фабрику <code>make_order</code>, напишите два <code>pytest</code>-теста:</p>
 <ol>
   <li>Из 50 заказов 1 битый (доля брака 2% ≤ 5%): пайплайн <em>не падает</em>, возвращает 49 валидных записей и 1 запись в карантине.</li>
   <li>Из 20 заказов 3 битых (доля брака 15% &gt; 5%): срабатывает <code>Circuit Breaker</code> (<code>RuntimeError</code>).</li>
@@ -266,4 +266,4 @@ def test_circuit_breaker_stops_pipeline_above_5_percent():
 </div>
 
 <hr>
-<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/09_dbt_airflow_and_cicd">Модулю 9: dbt-тесты, Quality Gates в Airflow/Prefect и CI/CD</a> — свяжем наши проверки с оркестратором, GitHub Actions и алертингом!</p>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/10_dbt_airflow_and_cicd">Модулю 10: dbt-тесты, Quality Gates в Airflow/Prefect и CI/CD</a> — свяжем наши проверки с оркестратором, GitHub Actions и алертингом!</p>

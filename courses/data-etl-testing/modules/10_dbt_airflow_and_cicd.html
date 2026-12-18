@@ -1,4 +1,4 @@
-<h1>Модуль 9: dbt-тесты, Quality Gates в Airflow/Prefect и CI/CD</h1>
+<h1>Модуль 10: dbt-тесты, Quality Gates в Airflow/Prefect и CI/CD</h1>
 <blockquote>
 <p>🎯 <strong>Цель модуля</strong>: Научиться встраивать автоматические проверки качества данных в современный ELT-стек: декларативные и кастомные тесты в <strong><code>dbt</code></strong> (<code>dbt-utils</code>, <code>dbt-expectations</code>, обзор <code>Elementary</code>), <strong>Quality Gates в Apache Airflow и Prefect</strong>, а также полноценный <strong>CI/CD-конвейер</strong> (<code>SQLFluff</code>, <code>pytest</code>, <code>dbt build</code>, Slim CI и алертинг).</p>
 </blockquote>
@@ -60,7 +60,7 @@ models:
 </code></pre>
 
 <h3>Кастомный Singular-тест (любое бизнес-правило на SQL)</h3>
-<p>Создайте файл в папке <code>tests/assert_revenue_formula.sql</code> — правило такое же, как в Модуле 4: <strong>0 строк = тест прошёл</strong>.</p>
+<p><p>Создайте файл в папке <code>tests/assert_revenue_formula.sql</code> — правило такое же, как в Модуле 5: <strong>0 строк = тест прошёл</strong>.</p>
 
 <pre><code class="language-sql">-- tests/assert_revenue_formula.sql
 SELECT dt, region_code, currency, gross_revenue, refunds, net_revenue
@@ -262,4 +262,4 @@ jobs:
 </div>
 
 <hr>
-<p>➡️ <strong>Следующий шаг:</strong> Переходим к финалу — <a href="#/course/data-etl-testing/10_final_project_and_cheatsheet">Модулю 10: Финальный сквозной проект и Экспресс-шпаргалка</a>!</p>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к финалу — <a href="#/course/data-etl-testing/11_final_project_and_cheatsheet">Модулю 11: Финальный сквозной проект и Экспресс-шпаргалка</a>!</p>

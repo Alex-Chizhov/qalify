@@ -1,0 +1,218 @@
+<h1>Модуль 1: Введение в данные — типы, форматы и зачем их тестировать</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Разобраться с нуля, что такое данные в современной компании, какой путь они проходят от клика пользователя до отчётов и ML-моделей, каких типов и форматов они бывают (<code>CSV</code>, <code>JSON</code>, <code>Parquet</code>, <code>Avro</code>), почему данные «тихо» ломаются и чем <strong>Data Testing</strong> отличается от <strong>ETL Testing</strong>.</p>
+</blockquote>
+<hr>
+
+<h2>1. Откуда берутся данные и какой путь они проходят?</h2>
+<p>Каждый раз, когда пользователь открывает приложение, кладёт товар в корзину, оплачивает заказ или нажимает кнопку «Отменить», система создаёт <strong>данные</strong>. На первый взгляд кажется, что достаточно сохранить заказ в базу данных интернет-магазина — и всё готово.</p>
+<p>На практике в любой растущей компании данные нужны десяткам команд одновременно:</p>
+<ul>
+<li><strong>Финансы и бухгалтерия:</strong> сверка выручки, возвратов, налогов и комиссий платёжных шлюзов.</li>
+<li><strong>Продукт и маркетинг:</strong> расчёт конверсии, удержания (Retention), LTV и окупаемости рекламы (ROI).</li>
+<li><strong>Рекомендации и антифрод (ML):</strong> обучение моделей, которые предлагают товары или блокируют мошенников в реальном времени.</li>
+<li><strong>Руководство:</strong> ежедневные управленческие дашборды (BI) по регионам, категориям и маржинальности.</li>
+</ul>
+<p>Причём данные поступают не из одного места, а сразу из многих: операционной БД (PostgreSQL), мобильных событий (Kafka / ClickHouse), CRM-системы, рекламных кабинетов, выгрузок от партнёров (CSV/Excel) и платёжных API.</p>
+
+<pre><code class="language-mermaid">flowchart LR
+    U["Действия пользователей&lt;br/&gt;(Сайт, приложение, касса)"] --&gt; SRC["Источники данных&lt;br/&gt;(БД, API, события, CSV)"]
+    SRC --&gt; PIPE["Сбор, очистка и объединение&lt;br/&gt;(ETL / ELT-пайплайны)"]
+    PIPE --&gt; DWH["Хранилище данных (DWH)&lt;br/&gt;и витрины"]
+    DWH --&gt; USE["Потребители:&lt;br/&gt;BI-отчёты, ML, финансы"]
+
+    classDef n fill:#0f172a,stroke:#06b6d4,stroke-width:1.5px,color:#f8fafc;
+    classDef p fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#eef2ff;
+    classDef ok fill:#064e3b,stroke:#10b981,stroke-width:1.5px,color:#ecfdf5;
+    class U,SRC n;
+    class PIPE,DWH p;
+    class USE ok;
+</code></pre>
+
+<hr>
+
+<h2>2. Какие бывают данные: три главные категории</h2>
+<table>
+<thead>
+<tr>
+<th align="left">Тип данных</th>
+<th align="left">Как устроены</th>
+<th align="left">Примеры</th>
+<th align="left">Что чаще всего ломается</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Структурированные</strong></td>
+<td align="left">Жёсткая таблица со строками, колонками и фиксированными типами данных</td>
+<td align="left">Таблицы PostgreSQL, MySQL, ClickHouse, CSV со строгой схемой</td>
+<td align="left"><code>NULL</code> в обязательных полях, дубли ключей, смена типа колонки, сдвиг таймзон</td>
+</tr>
+<tr>
+<td align="left"><strong>Полуструктурированные</strong></td>
+<td align="left">Есть теги или ключи, но структура может меняться от записи к записи (вложенность, массивы)</td>
+<td align="left"><code>JSON</code> из REST API, события Kafka, <code>XML</code>, логи приложений</td>
+<td align="left">Пропало или переименовалось вложенное поле, вместо числа пришла строка <code>"1200"</code></td>
+</tr>
+<tr>
+<td align="left"><strong>Неструктурированные</strong></td>
+<td align="left">Нет предопределённой схемы и табличной структуры</td>
+<td align="left">Тексты обращений в поддержку, PDF-чеки, аудиозвонки, изображения</td>
+<td align="left">Битые файлы, неверная кодировка, ошибки OCR/распознавания</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>3. Популярные форматы файлов данных глазами QA-инженера</h2>
+<p>В инженерии данных данные постоянно перекладывают из формата в формат. Знание особенностей каждого формата позволяет сразу находить типовые баги:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Формат</th>
+<th align="left">Плюсы</th>
+<th align="left">Подводные камни и что проверять в тестах</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>CSV / TSV</strong></td>
+<td align="left">Читается глазами и Excel; поддерживается везде</td>
+<td align="left"><strong>Не хранит типы данных!</strong> Теряются ведущие нули (<code>"0042" → 42</code>), ломается кодировка (<code>UTF-8</code> vs <code>Windows-1251</code>), запятая внутри адреса сдвигает все колонки (нужно экранирование кавычками).</td>
+</tr>
+<tr>
+<td align="left"><strong>JSON / JSONL</strong></td>
+<td align="left">Гибкий; поддержка вложенных объектов и списков</td>
+<td align="left">Раздутый размер; разные ключи у разных записей; даты передаются строкой без единого формата; <code>float</code>-точность.</td>
+</tr>
+<tr>
+<td align="left"><strong>Parquet</strong></td>
+<td align="left">Колоночный бинарный формат: сжатие в 5–10 раз, быстрая аналитика, хранит схему</td>
+<td align="left">Нельзя прочитать в «Блокноте» (нужны DuckDB, Polars, Pandas, PyArrow); несовместимость типов при чтении (например, <code>INT32</code> vs <code>INT64</code> или наносекунды vs микросекунды).</td>
+</tr>
+<tr>
+<td align="left"><strong>Avro / Protobuf</strong></td>
+<td align="left">Компактный строчный формат со строгим контрактом (Schema Registry)</td>
+<td align="left">Обратная/прямая совместимость версий схемы (<em>Schema Evolution</em>) при добавлении или удалении полей.</td>
+</tr>
+</tbody>
+</table>
+
+<div class="tip-card" style="background: rgba(244, 63, 94, 0.08); border-left: 4px solid #f43f5e; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>⚠️ Реальный баг из практики:</strong> Партнёр прислал выгрузку заказов в <code>CSV</code> с разделителем <code>;</code>, а в поле <code>comment</code> один из клиентов написал <code>"Позвонить; код домофона 42"</code> без экранирования кавычками. Парсер разрезал строку на лишнюю колонку — сумма заказа съехала в поле «регион», а 500 строк ниже тихо отбросились!
+</div>
+
+<hr>
+
+<h2>4. Зачем тестировать данные? Цена «тихих» ошибок</h2>
+<p>В обычном приложении баг заметен сразу: кнопка не нажимается, страница отдаёт ошибку 500, пользователь жалуется в поддержку. В мире данных всё коварнее — данные могут быть <strong>тихо испорчены</strong>, при этом ни один сервис не упадёт:</p>
+<ul>
+<li><strong>Искажённая финансовая отчётность:</strong> из-за дублирования строк или забытого фильтра отменённых заказов квартальная выручка в презентации оказалась выше реальной на 18%.</li>
+<li><strong>Сломанная ML-модель:</strong> после обновления бэкенда поле <code>age</code> стало приходить в месяцах или со значением <code>-1</code> вместо <code>NULL</code> — модель скоринга начала массово отказывать хорошим клиентам.</li>
+<li><strong>Утечка или рассинхрон персональных данных (PII):</strong> в тестовую среду или аналитическую витрину утекли незамаскированные телефоны и email пользователей.</li>
+<li><strong>Потеря доверия бизнеса:</strong> если аналитики и менеджеры дважды поймают неверные цифры на дашборде, они перестанут доверять хранилищу и вернутся к ручным сводкам в Excel.</li>
+</ul>
+
+<hr>
+
+<h2>5. Data Testing vs ETL Testing и роли в команде данных</h2>
+<p>Эти два термина часто используют рядом, но важно понимать разницу:</p>
+<ul>
+<li><strong>Тестирование данных (Data Testing)</strong> — более широкое понятие. Оно отвечает на вопрос: <em>«Корректны ли, полны ли и безопасны ли сами данные в источниках, таблицах, файлах, витринах и на выходе ML?»</em> (проверка схем, форматов, полноты, уникальности, свежести, отсутствия аномалий).</li>
+<li><strong>Тестирование ETL-процессов (ETL Testing)</strong> — фокус на <em>процессе доставки и преобразования</em> данных: корректно ли код/SQL извлекает данные, применяет бизнес-формулы, справляется с повторным запуском, сбоями и ростом объёма.</li>
+</ul>
+
+<table>
+<thead>
+<tr>
+<th align="left">Роль</th>
+<th align="left">Основная зона ответственности</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Data Engineer</strong></td>
+<td align="left">Строит пайплайны сбора и обработки данных (Python, Spark, Airflow, Kafka), отвечает за стабильность и SLA доставки.</td>
+</tr>
+<tr>
+<td align="left"><strong>Analytics Engineer</strong></td>
+<td align="left">Моделирует слои DWH и строит витрины на SQL / <code>dbt</code>, описывает метрики и базовые тесты моделей.</td>
+</tr>
+<tr>
+<td align="left"><strong>Data Analyst / BI</strong></td>
+<td align="left">Анализирует данные, проверяет бизнес-смысл метрик, строит дашборды.</td>
+</tr>
+<tr>
+<td align="left"><strong>Data QA / QA Automation (SDET)</strong></td>
+<td align="left">Проектирует стратегию тестирования данных, находит граничные кейсы, автоматизирует проверки на <code>SQL</code>, <code>PyTest</code>, <code>Pandera</code>, <code>GX/Soda</code> и интегрирует их в CI/CD.</td>
+</tr>
+</tbody>
+</table>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>💡 Карта нашего курса:</strong> Сначала мы разберём, <em>какими критериями</em> измеряется качество данных (Модуль 2) и <em>как устроены хранилища</em> (Модуль 3), затем — как устроен и тестируется <em>весь ETL-конвейер</em> (Модуль 4), освоим <em>SQL и сложные трансформации</em> (Модули 5–7), а затем полностью погрузимся в <em>промышленную автоматизацию на Python, PyTest, dbt, Airflow и CI/CD</em> (Модули 8–11).
+</div>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Почему передача аналитических данных через <code>CSV</code> часто приводит к скрытым дефектам, которых не бывает в <code>Parquet</code>?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><code>CSV</code> — это обычный текст без метаданных схемы: при чтении парсер угадывает типы (<code>"00123"</code> превращается в число <code>123</code>, пустая строка может стать <code>NULL</code> или наоборот), разделители внутри текста без кавычек сдвигают колонки, а разные кодировки портят кириллицу. <code>Parquet</code> — бинарный формат со встроенной схемой типов колонок, поэтому таких проблем парсинга не возникает.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>В чём разница между Data Testing и ETL Testing?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Data Testing</strong> проверяет состояние и качество самих данных на любом этапе (схема, полнота, валидность, свежесть, отсутствие дублей и аномалий). <strong>ETL Testing</strong> — это проверка самого конвейера извлечения, преобразования и загрузки (правильность формул, работа инкрементов, идемпотентность при перезапуске, устойчивость к сбоям). На практике Data QA занимается обоими направлениями в комплексе.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/02_data_quality_and_contracts">Модулю 2: Качество данных (Data Quality) и контракты данных</a>, чтобы научиться переводить абстрактное «хорошие данные» в конкретные измеримые правила.</p>

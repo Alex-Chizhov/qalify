@@ -7,12 +7,12 @@
     "image": "assets/images/courses/data-etl-testing-course-cover.jpg",
     "badge": "Новый курс 🔥",
     "level": "Junior / Middle → Pro",
-    "duration": "~8-10 часов",
-    "modulesCount": 10,
+    "duration": "~9-11 часов",
+    "modulesCount": 11,
     "hasLabs": true,
     "hasInteractiveQuiz": true,
     "tags": ["ETL", "Data Testing", "Automation", "Python", "PyTest", "Pandera", "Pydantic", "Great Expectations", "Soda", "dbt", "Airflow", "SQL", "testcontainers"],
-    "firstModuleSlug": "01_intro_and_etl_pipeline_testing"
+    "firstModuleSlug": "01_intro_to_data_and_data_testing"
   },
   {
     "id": 1,
