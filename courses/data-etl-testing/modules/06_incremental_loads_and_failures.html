@@ -1,0 +1,168 @@
+<h1>Модуль 6: Инкрементальные загрузки, CDC, идемпотентность и сбои</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Научиться тестировать самые хрупкие сценарии боевых пайплайнов — <strong>инкрементальные загрузки (Delta / Watermark)</strong>, <strong>Change Data Capture (CDC)</strong>, <strong>идемпотентность при повторном запуске</strong>, <strong>поздно приходящие данные (Late Arriving Data)</strong>, <strong>Backfill</strong> и аварийные сбои источников.</p>
+</blockquote>
+<hr>
+
+<h2>1. Full Load vs Incremental Load vs CDC</h2>
+<table>
+<thead>
+<tr>
+<th align="left">Стратегия загрузки</th>
+<th align="left">Как работает</th>
+<th align="left">Главный риск для качества данных</th>
+<th align="left">Что тестировать в первую очередь</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Full Load (Полная)</strong></td>
+<td align="left">Каждый запуск перезаливает таблицу целиком (<code>TRUNCATE + INSERT</code> или атомарный swap)</td>
+<td align="left">При падении посередине таблица остаётся пустой; медленная и дорогая на больших объёмах</td>
+<td align="left">Атомарность подмены (временная таблица → <code>RENAME</code>); отсутствие простоя для BI</td>
+</tr>
+<tr>
+<td align="left"><strong>Incremental (Delta / Watermark)</strong></td>
+<td align="left">Выгружает только строки с <code>updated_at &gt; last_watermark</code></td>
+<td align="left">Потеря строк на границе <code>&gt;</code> vs <code>&gt;=</code>, пропуск <strong>удалений (hard deletes)</strong>, сбой при сдвиге watermark</td>
+<td align="left">Граничное время, строки с одинаковым <code>updated_at</code>, обновления старых записей, сбой до обновления watermark</td>
+</tr>
+<tr>
+<td align="left"><strong>CDC (Debezium / WAL)</strong></td>
+<td align="left">Читает журнал транзакций БД: события <code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code> в реальном времени</td>
+<td align="left">Нарушение порядка событий, «зомби-записи» (необработанные <code>DELETE</code>), дубли (<em>at-least-once</em> доставка)</td>
+<td align="left">Обработка tombstone-сообщений (<code>DELETE</code>), дедупликация по <code>LSN / offset</code>, порядок событий</td>
+</tr>
+</tbody>
+</table>
+
+<div class="tip-card" style="background: rgba(244, 63, 94, 0.08); border-left: 4px solid #f43f5e; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>⚠️ Классический баг watermark:</strong> В 03:00:00.000 пайплайн забрал все строки с <code>updated_at &gt;= '02:00:00'</code> и запомнил новый watermark <code>'03:00:00'</code>. Но транзакция, стартовавшая в <code>02:59:58</code>, закоммитилась только в <code>03:00:04</code>! В итоге строка <strong>навсегда выпадает</strong> между окнами. Надёжное решение — <strong>lookback window</strong> (небольшое перекрытие окна назад на 5–15 минут) + идемпотентный <code>MERGE / UPSERT</code>.
+</div>
+
+<hr>
+
+<h2>2. Идемпотентность: обязательный автотест каждого пайплайна</h2>
+<p><strong>Идемпотентность</strong> — свойство пайплайна, при котором <strong>повторный запуск за тот же период (или на тех же входных данных) даёт абсолютно идентичный результат</strong>: ни дублей, ни задвоенных сумм, ни лишних версий SCD.</p>
+<p>В продакшене пайплайны <em>гарантированно</em> перезапускаются: из-за сетевых таймаутов (Airflow retries), исправления бага (Backfill) или ручного ретрая дежурного.</p>
+
+<pre><code class="language-mermaid">flowchart LR
+    R1["Запуск #1&lt;br/&gt;за dt = 2026-05-10"] --&gt; S1["Состояние Target #1&lt;br/&gt;(строки + хэш-сумма)"]
+    R2["Запуск #2 (повтор)&lt;br/&gt;за dt = 2026-05-10"] --&gt; S2["Состояние Target #2&lt;br/&gt;(строки + хэш-сумма)"]
+    S1 --&gt; CMP{"S1 == S2?"}
+    S2 --&gt; CMP
+    CMP --&gt;|"Да"| OK["Идемпотентен ✅"]
+    CMP --&gt;|"Нет (дубли!)"| BAD["КРИТИЧЕСКИЙ БАГ ❌"]
+
+    classDef ok fill:#064e3b,stroke:#10b981,stroke-width:1.5px,color:#ecfdf5;
+    classDef err fill:#3f1219,stroke:#f43f5e,stroke-width:1.5px,color:#ffe4e6;
+    classDef n fill:#0f172a,stroke:#06b6d4,stroke-width:1.5px,color:#f8fafc;
+    class OK ok;
+    class BAD err;
+    class R1,R2,S1,S2,CMP n;
+</code></pre>
+
+<p>Как правильно делать идемпотентную загрузку в ETL:</p>
+<ul>
+<li><strong>Паттерн <code>DELETE + INSERT</code> внутри одной транзакции</strong> по партиции даты: удаляем только срез <code>WHERE dt = :execution_date</code> и вставляем свежий расчёт.</li>
+<li><strong>Паттерн <code>UPSERT / MERGE</code></strong> (<code>INSERT ... ON CONFLICT (order_id) DO UPDATE</code>) по первичному/бизнес-ключу.</li>
+<li><strong>Антипаттерн:</strong> голый <code>INSERT INTO target SELECT ...</code> без очистки или дедупликации. Любой ретрай моментально удваивает выручку!</li>
+</ul>
+
+<hr>
+
+<h2>3. Late Arriving Data и Backfill</h2>
+<p><strong>Поздно приходящие данные (Late Arriving Data)</strong> — события, которые произошли 10 мая (<code>event_ts = 2026-05-10</code>), но доехали до пайплайна только 13 мая (<code>loaded_at = 2026-05-13</code>), например, из-за офлайн-режима мобильного приложения или задержки партнёрского API.</p>
+<ul>
+<li><strong>Что проверять:</strong> если витрина строится только по <code>loaded_at = yesterday</code> и не пересчитывает скользящее окно (например, последние 3–7 дней по <code>event_ts</code>), данные за 10 мая останутся навсегда заниженными.</li>
+<li><strong>Backfill (исторический пересчёт):</strong> при исправлении формулы пайплайн запускают за прошлые 30–90 дней. Проверяйте, что скрипт использует параметр <strong><code>execution_date</code> (логическую дату расчёта)</strong>, а не системный <code>NOW()</code> / <code>CURRENT_DATE</code>!</li>
+</ul>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>💡 Золотое правило параметризации:</strong> Если в коде трансформации или SQL захардкожен <code>CURRENT_DATE</code> / <code>datetime.now()</code>, пайплайн <em>недетерминирован</em> — его невозможно нормально тестировать в CI и невозможно безопасно пересчитать за прошлый месяц (Backfill). Всегда передавайте <code>target_date</code> явным параметром!
+</div>
+
+<hr>
+
+<h2>4. Чек-лист негативного тестирования и сбоев (Chaos / Resilience)</h2>
+<table>
+<thead>
+<tr>
+<th align="left">Сценарий сбоя</th>
+<th align="left">Ожидаемое поведение надёжного пайплайна</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Источник недоступен / HTTP 503 / таймаут</strong></td>
+<td align="left">Retry с exponential backoff; при исчерпании попыток — статус <code>FAILED</code>, <strong>watermark НЕ сдвинулся</strong>, старая витрина не затёрта пустотой</td>
+</tr>
+<tr>
+<td align="left"><strong>Пришёл пустой файл (0 строк)</strong></td>
+<td align="left">В зависимости от контракта: либо алерт <code>Circuit Breaker</code> (если 0 строк быть не может), либо штатный no-op без поломки таблицы</td>
+</tr>
+<tr>
+<td align="left"><strong>Часть строк битая (20 из 100 000)</strong></td>
+<td align="left">Битые строки уходят в таблицу <strong>Quarantine / DLQ</strong> с причиной ошибки, валидные обрабатываются; если доля брака &gt; порога (например, 5%) — весь батч останавливается</td>
+</tr>
+<tr>
+<td align="left"><strong>Падение между <code>DELETE</code> и <code>INSERT</code></strong></td>
+<td align="left">Операция обёрнута в транзакцию (<code>ROLLBACK</code>): партиция остаётся в прежнем консистентном состоянии</td>
+</tr>
+<tr>
+<td align="left"><strong>В источнике удалили заказ (hard delete)</strong></td>
+<td align="left">Запись помечается <code>is_deleted = TRUE</code> (soft delete) в DWH или удаляется через CDC, а не «подвисает навсегда»</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>✍️ Практическое задание: найдите ошибку в инкрементальной загрузке</h2>
+<blockquote>
+<p><strong>Задание:</strong> Посмотрите на SQL-шаг ежедневной загрузки витрины выручки:</p>
+<pre><code class="language-sql">INSERT INTO gold.dm_daily_revenue (dt, region, revenue)
+SELECT
+    CURRENT_DATE - 1 AS dt,
+    region,
+    SUM(amount) AS revenue
+FROM silver.fact_orders
+WHERE updated_at &gt; (SELECT MAX(last_watermark) FROM meta.watermarks WHERE job = 'daily_rev')
+GROUP BY region;
+
+UPDATE meta.watermarks SET last_watermark = NOW() WHERE job = 'daily_rev';
+</code></pre>
+<p>Назовите минимум <strong>4 серьёзные проблемы</strong>, которые сломают этот пайплайн в проде или при Backfill.</p>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение</div>
+      <div class="self-check-prompt">Нажмите, чтобы проверить все 4 дефекта</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонное решение">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Критические проблемы инкрементальной джобы:</span>
+      </div>
+      <div class="answer-content">
+        <ol>
+          <li><strong>Нет идемпотентности:</strong> голый <code>INSERT</code> без <code>DELETE</code>/<code>UPSERT</code>. При повторном запуске строки за день и регион продублируются, выручка удвоится.</li>
+          <li><strong>Использование <code>CURRENT_DATE - 1</code>:</strong> невозможно сделать Backfill за прошлую неделю; поздно приходящие данные (обновлённый заказ 5-дневной давности) запишутся во <em>вчерашнюю</em> дату вместо реальной <code>order_date</code>.</li>
+          <li><strong>Уязвимый <code>watermark = NOW()</code> без перекрытия:</strong> можно потерять строки от незакоммиченных транзакций на границе окна (правильнее брать <code>MAX(updated_at)</code> из загруженного батча с lookback-окном).</li>
+          <li><strong>Нет атомарной транзакции между <code>INSERT</code> и <code>UPDATE meta.watermarks</code>:</strong> если <code>INSERT</code> прошёл, а <code>UPDATE</code> упал, следующий запуск снова загрузит те же данные.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к ключевому практическому модулю курса — <a href="#/course/data-etl-testing/07_python_libraries_for_etl_checks">Модулю 7: Python-библиотеки для встраивания проверок в ETL</a> (<code>Pydantic</code>, <code>Pandera</code>, <code>Great Expectations</code>, <code>Soda Core</code>, <code>DuckDB/Polars</code> и паттерн Write-Audit-Publish).</p>

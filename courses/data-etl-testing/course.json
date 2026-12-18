@@ -1,0 +1,105 @@
+{
+  "id": 3,
+  "slug": "data-etl-testing",
+  "title": "Тестирование данных и автоматизация ETL-процессов",
+  "subtitle": "Практический курс для QA-инженеров и Data Engineers: от SQL-сверок до встраивания автопроверок на Python, dbt и CI/CD",
+  "description": "Научитесь тестировать ETL/ELT-пайплайны на каждом этапе: от контрактов данных и SQL-сверок до автоматизации на Python (Pydantic, Pandera, Great Expectations, Soda Core, PyTest, testcontainers), dbt-тестов и Quality Gates в Airflow.",
+  "image": "assets/images/courses/data-etl-testing-course-cover.jpg",
+  "author": {
+    "name": "Алексей Чижов",
+    "role": "Fullstack QA Automation Engineer",
+    "avatar": "assets/images/alex_photo.png"
+  },
+  "modules": [
+    {
+      "id": 1,
+      "number": "01",
+      "slug": "01_intro_and_etl_pipeline_testing",
+      "title": "Введение: как тестировать ETL-пайплайн целиком",
+      "readTime": "35 мин",
+      "type": "Теория & Основы",
+      "hasQuiz": true
+    },
+    {
+      "id": 2,
+      "number": "02",
+      "slug": "02_dwh_architecture_and_schemas",
+      "title": "Архитектура DWH и моделирование данных",
+      "readTime": "35 мин",
+      "type": "Архитектура & Схемы",
+      "hasQuiz": true
+    },
+    {
+      "id": 3,
+      "number": "03",
+      "slug": "03_data_quality_and_contracts",
+      "title": "Качество данных (Data Quality) и контракты данных",
+      "readTime": "35 мин",
+      "type": "Методология & Контракты",
+      "hasQuiz": true
+    },
+    {
+      "id": 4,
+      "number": "04",
+      "slug": "04_sql_for_etl_testing",
+      "title": "SQL для тестирования ETL: сверки и поиск аномалий",
+      "readTime": "45 мин",
+      "type": "Практикум & SQL",
+      "hasQuiz": true
+    },
+    {
+      "id": 5,
+      "number": "05",
+      "slug": "05_transformations_and_scd",
+      "title": "Тестирование трансформаций, бизнес-правил и SCD",
+      "readTime": "45 мин",
+      "type": "Базовая практика",
+      "hasQuiz": true
+    },
+    {
+      "id": 6,
+      "number": "06",
+      "slug": "06_incremental_loads_and_failures",
+      "title": "Инкрементальные загрузки, CDC, идемпотентность и сбои",
+      "readTime": "40 мин",
+      "type": "Надежность & Edge Cases",
+      "hasQuiz": true
+    },
+    {
+      "id": 7,
+      "number": "07",
+      "slug": "07_python_libraries_for_etl_checks",
+      "title": "Python-библиотеки для встраивания проверок в ETL",
+      "readTime": "55 мин",
+      "type": "Автоматизация & Python",
+      "hasQuiz": true
+    },
+    {
+      "id": 8,
+      "number": "08",
+      "slug": "08_pytest_and_automated_etl_testing",
+      "title": "Автоматизация тестирования ETL на PyTest и стендах",
+      "readTime": "55 мин",
+      "type": "Автотесты & Python",
+      "hasQuiz": true
+    },
+    {
+      "id": 9,
+      "number": "09",
+      "slug": "09_dbt_airflow_and_cicd",
+      "title": "dbt-тесты, Quality Gates в Airflow/Prefect и CI/CD",
+      "readTime": "45 мин",
+      "type": "Инструменты & CI/CD",
+      "hasQuiz": true
+    },
+    {
+      "id": 10,
+      "number": "10",
+      "slug": "10_final_project_and_cheatsheet",
+      "title": "Финальный сквозной проект и Экспресс-шпаргалка",
+      "readTime": "55 мин",
+      "type": "Сквозной проект & Шпаргалка",
+      "hasQuiz": true
+    }
+  ]
+}

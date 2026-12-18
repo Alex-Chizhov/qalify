@@ -1,0 +1,285 @@
+<h1>Модуль 1: Введение — как тестировать ETL-пайплайн целиком</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Понять, чем тестирование данных и ETL-пайплайнов отличается от классического функционального QA, разобрать жизненный цикл <code>Extract → Transform → Load</code>, сравнить подходы ETL и ELT, а также освоить <strong>пирамиду тестирования данных</strong> — карту проверок, которая позволяет автоматизировать контроль качества на каждом этапе конвейера.</p>
+</blockquote>
+<hr>
+
+<h2>1. Почему тестирование данных — отдельная дисциплина?</h2>
+<p>В классическом тестировании веб- или мобильного приложения у нас есть понятный пользовательский сценарий: <em>нажал кнопку → отправился API-запрос → вернулся HTTP 200 → на экране появился заказ</em>. Данные при этом часто небольшие, предсказуемые и создаются прямо во время теста.</p>
+<p>В инженерии данных (Data Engineering) картина принципиально иная:</p>
+<ul>
+<li><strong>Масштаб:</strong> пайплайн ежедневно обрабатывает миллионы и миллиарды строк — просмотреть их «глазами» невозможно.</li>
+<li><strong>Тихие сбои (Silent Failures):</strong> джоба может завершиться со статусом <code>SUCCESS (exit code 0)</code>, но при этом <strong>тихо потерять 30% записей</strong> из-за неверного <code>INNER JOIN</code>, перепутать валюту или задублировать выручку после повторного запуска.</li>
+<li><strong>Высокая цена дефекта:</strong> на основе витрин данных принимаются финансовые решения, обучаются ML-модели, начисляются бонусы и формируется регуляторная отчётность.</li>
+<li><strong>Зависимость от «живых» источников:</strong> внешние API, базы данных и файлы меняют схему без предупреждения (<em>Schema Drift</em>), присылают битую кодировку, <code>NULL</code> в обязательных полях и записи с опозданием.</li>
+</ul>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>💡 Главное правило Data &amp; ETL QA:</strong> <em>«Зелёный DAG в Airflow ≠ корректные данные в витрине»</em>. Задача инженера — автоматизировать не только проверку запуска пайплайна, но и проверку <strong>контракта, логики трансформаций, полноты и согласованности самих данных</strong>.
+</div>
+
+<table>
+<thead>
+<tr>
+<th align="left">Критерий</th>
+<th align="left">Классический QA (UI / API)</th>
+<th align="left">Data / ETL QA и автоматизация</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Объект проверки</strong></td>
+<td align="left">Экраны, эндпоинты, единичные транзакции</td>
+<td align="left">Конвейеры данных, таблицы, витрины, агрегаты</td>
+</tr>
+<tr>
+<td align="left"><strong>Объём данных</strong></td>
+<td align="left">Единицы — сотни записей</td>
+<td align="left">Тысячи — миллиарды строк</td>
+</tr>
+<tr>
+<td align="left"><strong>Типичный баг</strong></td>
+<td align="left">500 ошибка, сломанная кнопка, неверный JSON</td>
+<td align="left">Дубли после ретрая, потеря строк на <code>JOIN</code>, сдвиг таймзоны, <code>NULL</code> вместо 0</td>
+</tr>
+<tr>
+<td align="left"><strong>Главная проблема</strong></td>
+<td align="left">Падение сервиса или UI</td>
+<td align="left">«Тихое» искажение цифр при зелёном статусе джобы</td>
+</tr>
+<tr>
+<td align="left"><strong>Основной стек</strong></td>
+<td align="left">Playwright, requests, Postman, Allure</td>
+<td align="left">SQL, Python, PyTest, Pandera, Pydantic, Great Expectations, Soda, dbt, Airflow</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>2. Что такое ETL-пайплайн и отличие ETL от ELT</h2>
+<p><strong>ETL-пайплайн (Extract, Transform, Load)</strong> — это автоматизированный конвейер, который извлекает данные из разнородных источников, преобразует их под бизнес-требования и загружает в аналитическое хранилище (DWH).</p>
+<ul>
+<li><strong>Extract (Извлечение):</strong> выгрузка из OLTP-БД (PostgreSQL, MySQL), REST/gRPC API, брокеров сообщений (Kafka), файлов (CSV, Parquet, JSON) и объектных хранилищ (S3 / MinIO).</li>
+<li><strong>Transform (Трансформация):</strong> очистка от мусора и дублей, приведение типов и дат к единому формату (UTC), маппинг справочников, расчёт бизнес-метрик, объединение таблиц, формирование историчности (SCD).</li>
+<li><strong>Load (Загрузка):</strong> запись результата в целевой слой DWH или витрину данных (Data Mart) — полностью (Full Load) или инкрементально (Incremental / Delta Load).</li>
+</ul>
+
+<p><img src="courses/data-etl-testing/assets/etl_vs_elt_pipeline.jpg" alt="Сравнение подходов ETL и ELT"></p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Параметр</th>
+<th align="left">ETL (Extract → Transform → Load)</th>
+<th align="left">ELT (Extract → Load → Transform)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Где идут трансформации</strong></td>
+<td align="left">На отдельном сервере/движке (Python, PySpark, Pandas, Polars) <em>до</em> записи в DWH</td>
+<td align="left">Прямо <em>внутри</em> облачного/аналитического DWH (ClickHouse, BigQuery, Snowflake, Greenplum, PostgreSQL) через SQL / dbt</td>
+</tr>
+<tr>
+<td align="left"><strong>Хранение сырых данных</strong></td>
+<td align="left">Часто сразу отбрасываются после обработки (если нет отдельного архива)</td>
+<td align="left">Сначала сохраняются «как есть» в сырой слой — удобно пересчитать при баге в логике</td>
+</tr>
+<tr>
+<td align="left"><strong>Как автоматизировать тесты</strong></td>
+<td align="left">Pydantic на входе, Pandera на DataFrames, PyTest unit-тесты, chispa (Spark), Great Expectations перед загрузкой</td>
+<td align="left">Контракты на Extract, <code>dbt test</code> / <code>dbt-expectations</code>, Soda Core, SQL-сверки в CI/CD</td>
+</tr>
+</tbody>
+</table>
+
+<h3>Батчевые vs потоковые пайплайны</h3>
+<ul>
+<li><strong>Batch (пакетная обработка):</strong> данные забираются порциями по расписанию (раз в час, раз в сутки в 03:00 UTC). Оркестраторы: Apache Airflow, Prefect, Dagster. Проще тестировать сверками «до/после» и пересчётом партиции.</li>
+<li><strong>Streaming (потоковая обработка):</strong> события текут непрерывно (Kafka, Flink, Spark Structured Streaming). Фокус тестирования смещается на <em>контракты событий (Avro/JSON Schema)</em>, задержку (latency), обработку дублей и поздно приходящих событий (<em>late arriving data</em>).</li>
+</ul>
+
+<hr>
+
+<h2>3. Как тестировать ETL-пайплайн целиком: Пирамида тестирования данных</h2>
+<p>Самая частая ошибка команд — пытаться проверять пайплайн только одним огромным E2E-тестом на продакшен-копии данных. Такой тест идёт часами, часто «флакает» и не показывает, <em>какой именно шаг</em> сломался.</p>
+<p>Вместо этого в зрелой инженерии данных применяют <strong>пирамиду тестирования данных</strong> — многоуровневую систему автоматических проверок:</p>
+
+<pre><code class="language-mermaid">flowchart TB
+    L5["5. Мониторинг и Observability в проде&lt;br/&gt;Свежесть, объём, аномалии распределений (24/7)"]
+    L4["4. E2E-сверка пайплайна (Reconciliation)&lt;br/&gt;Источник → Staging → DWH → Витрина + Идемпотентность"]
+    L3["3. Интеграционные тесты и Quality Gates&lt;br/&gt;PyTest + testcontainers, Great Expectations, Soda, dbt test"]
+    L2["2. Тесты контрактов и схем данных&lt;br/&gt;Pydantic, JSON Schema, Pandera, защита от Schema Drift"]
+    L1["1. Модульные (Unit) тесты трансформаций&lt;br/&gt;PyTest на чистых функциях Python / SQL-фрагментах (миллисекунды)"]
+
+    L1 --&gt; L2 --&gt; L3 --&gt; L4 --&gt; L5
+
+    classDef base fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5;
+    classDef mid fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#eef2ff;
+    classDef top fill:#4c1d95,stroke:#a855f7,stroke-width:2px,color:#faf5ff;
+    class L1,L2 base;
+    class L3,L4 mid;
+    class L5 top;
+</code></pre>
+
+<h3>Карта проверок на каждом шаге пайплайна</h3>
+<p>Разложим конкретный ETL-пайплайн на этапы и увидим, <strong>что именно</strong> и <strong>каким инструментом</strong> нужно автоматизировать в каждом узле:</p>
+
+<pre><code class="language-mermaid">flowchart LR
+    SRC["Источник&lt;br/&gt;(БД / API / CSV)"] --&gt;|"Контракт + Freshness"| EXT["Extract&lt;br/&gt;(Извлечение)"]
+    EXT --&gt;|"Pydantic / Schema"| TRN["Transform&lt;br/&gt;(Бизнес-логика)"]
+    TRN --&gt;|"Unit + Pandera"| STG["Staging / Audit&lt;br/&gt;(Временный слой)"]
+    STG --&gt;|"GX / Soda / dbt"| LOAD["Publish → DWH&lt;br/&gt;(Витрина)"]
+    STG -.-&gt;|"Ошибка качества"| DLQ["Карантин (DLQ)&lt;br/&gt;+ Алерт"]
+
+    classDef ok fill:#0f172a,stroke:#06b6d4,stroke-width:1.5px,color:#f8fafc;
+    classDef err fill:#3f1219,stroke:#f43f5e,stroke-width:1.5px,color:#ffe4e6;
+    class SRC,EXT,TRN,STG,LOAD ok;
+    class DLQ err;
+</code></pre>
+
+<table>
+<thead>
+<tr>
+<th align="left">Этап пайплайна</th>
+<th align="left">Что проверяем автоматически</th>
+<th align="left">Когда запускать</th>
+<th align="left">Инструменты</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>1. До Extract (Источник)</strong></td>
+<td align="left">Доступность, свежесть данных, отсутствие неожиданного изменения схемы (Schema Drift)</td>
+<td align="left">Перед стартом джобы (сенсор / pre-check)</td>
+<td align="left">Airflow Sensors, <code>dbt source freshness</code>, SQL</td>
+</tr>
+<tr>
+<td align="left"><strong>2. На Extract (Сырой слой)</strong></td>
+<td align="left">Совпадение числа строк с источником, кодировка, парсинг дат, валидность JSON/CSV</td>
+<td align="left">В рантайме пайплайна</td>
+<td align="left"><code>Pydantic</code>, <code>jsonschema</code>, контрольные суммы</td>
+</tr>
+<tr>
+<td align="left"><strong>3. Transform (Логика)</strong></td>
+<td align="left">Формулы, очистка, дедупликация, edge cases (<code>NULL</code>, отрицательные суммы, границы дат), SCD Type 2</td>
+<td align="left">На каждый Pull Request (CI) + в рантайме</td>
+<td align="left"><code>PyTest</code>, <code>Pandera</code>, <code>chispa</code>, <code>dbt unit tests</code></td>
+</tr>
+<tr>
+<td align="left"><strong>4. Audit / Staging (Gate)</strong></td>
+<td align="left">Уникальность PK, ссылочная целостность, бизнес-инварианты, распределение значений</td>
+<td align="left">Перед публикацией в прод-витрину (WAP)</td>
+<td align="left"><code>Great Expectations</code>, <code>Soda Core</code>, <code>dbt test</code></td>
+</tr>
+<tr>
+<td align="left"><strong>5. Load / Publish (DWH)</strong></td>
+<td align="left">Reconciliation (Source vs Target), идемпотентность (повторный запуск не создаёт дублей), отсутствие деградации SLA</td>
+<td align="left">После загрузки + интеграционные тесты в CI</td>
+<td align="left"><code>PyTest</code> + <code>testcontainers</code>, SQL, Airflow</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>4. Shift-Left и Shift-Right в автоматизации данных</h2>
+<p>Чтобы тестирование было надёжным и не тормозило разработку, команды комбинируют два подхода:</p>
+<ul>
+<li><strong>Shift-Left (проверки до прода, в CI):</strong> проверяем код трансформаций до попадания в основную ветку — линтинг SQL (<code>SQLFluff</code>), быстрые <code>PyTest</code> unit-тесты на синтетических датасетах, проверка контрактов <code>Pydantic</code> / <code>Pandera</code>, прогон <code>dbt build</code> на тестовой схеме.</li>
+<li><strong>Shift-Right (проверки в рантайме и продакшене):</strong> реальные данные всегда «грязнее» тестовых. Поэтому проверки встраиваются <strong>прямо внутрь пайплайна</strong> (паттерн <em>Write-Audit-Publish</em> / <em>Circuit Breaker</em>), чтобы плохие батчи автоматически уходили в карантин и не портили прод-витрину.</li>
+</ul>
+
+<div class="tip-card" style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid #10b981; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>✅ Фокус этого курса:</strong> В модулях 02–06 мы разберём фундамент (DWH, Data Quality, SQL-сверки, трансформации, SCD, инкременты и сбои), а в модулях 07–10 полностью сосредоточимся на <strong>промышленной автоматизации</strong>: встраивании проверок прямо в Python ETL-код, автотестах на <code>PyTest</code> + <code>testcontainers</code>, тестах в <code>dbt</code>, Quality Gates в <code>Airflow</code> и сборке полноценного CI/CD.
+</div>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Почему статус «SUCCESS» у задачи в Apache Airflow не гарантирует корректность данных в аналитической витрине?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Статус <code>SUCCESS</code> означает лишь то, что код/SQL выполнился без необработанного исключения (<code>exit code 0</code>). При этом в данных могут произойти «тихие сбои»: потеря части строк из-за <code>INNER JOIN</code> вместо <code>LEFT JOIN</code>, дублирование записей после повторного запуска, неверная конвертация валюты, загрузка пустой таблицы за вчерашний день или перенос значений с <code>NULL</code> вместо <code>0</code>.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>На каком уровне пирамиды тестирования данных выгоднее всего проверять сложную формулу расчёта скидки с 10 граничными условиями? Почему?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>На уровне <strong>модульных (Unit) тестов трансформаций</strong> (например, параметризованный тест на <code>PyTest</code> или <code>dbt unit test</code>). Такие тесты не требуют подключения к реальным источникам и огромным таблицам, выполняются за миллисекунды в CI на каждый Pull Request и позволяют точно покрыть все граничные случаи (<code>0</code>, <code>NULL</code>, отрицательные суммы, пороговые значения). А в проде на реальном пайплайне дополнительно остаются более дешёвые инвариантные проверки (например, <code>0 &lt;= discount &lt;= total_amount</code>).</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>В чём принципиальная разница между Shift-Left и Shift-Right проверками для ETL?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><strong>Shift-Left</strong> ловит ошибки <em>в коде трансформаций и контрактах до деплоя</em> (в Pull Request / CI: unit-тесты, линтинг SQL, <code>dbt build</code> на тестовой схеме). <strong>Shift-Right</strong> контролирует <em>реальные боевые данные в рантайме</em> (прямо внутри пайплайна: Quality Gates, карантин битых строк, мониторинг свежести и аномалий в проде), потому что реальные источники всегда могут прислать неожиданные данные.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/02_dwh_architecture_and_schemas">Модулю 2: Архитектура DWH и моделирование данных</a>, где разберём слои хранилища, схемы «Звезда» и «Снежинка», факты, измерения и ключи.</p>

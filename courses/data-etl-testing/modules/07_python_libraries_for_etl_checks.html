@@ -1,0 +1,343 @@
+<h1>Модуль 7: Python-библиотеки для встраивания проверок в ETL</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Освоить полный стек <strong>Python-библиотек</strong>, которые встраиваются <strong>прямо внутрь ETL-пайплайна</strong> (Shift-Right автоматизация): <code>Pydantic</code>, <code>Pandera</code>, <code>Great Expectations (GX)</code>, <code>Soda Core</code>, <code>SQLAlchemy / DuckDB / Polars</code> — и научиться применять паттерн <strong>Write-Audit-Publish (WAP)</strong> с <strong>Circuit Breaker</strong> и карантином (DLQ).</p>
+</blockquote>
+<hr>
+
+<h2>1. Матрица выбора Python-библиотек по этапам ETL</h2>
+<p>В реальных проектах не используют одну «серебряную пулю» — разные библиотеки идеально решают задачи на разных шагах пайплайна:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Этап ETL</th>
+<th align="left">Библиотеки Python</th>
+<th align="left">Что проверяет</th>
+<th align="left">Скорость и масштаб</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Extract</strong> (JSON, API, Kafka, построчные события)</td>
+<td align="left"><code>pydantic</code> (v2), <code>jsonschema</code>, <code>cerberus</code></td>
+<td align="left">Строгая схема каждой записи, типы, regex, кастомные валидаторы, защита от Schema Drift</td>
+<td align="left">Очень быстро (ядро v2 на Rust); идеально для потоков и API</td>
+</tr>
+<tr>
+<td align="left"><strong>Transform</strong> (DataFrames в памяти / кластере)</td>
+<td align="left"><code>pandera</code> (для <code>pandas</code>, <code>polars</code>, <code>pyspark</code>)</td>
+<td align="left">Типы колонок, <code>nullable</code>, уникальность, диапазоны, бизнес-правила между колонками через декораторы</td>
+<td align="left">Векторизованная проверка миллионов строк без циклов Python</td>
+</tr>
+<tr>
+<td align="left"><strong>Audit / Quality Gate</strong> (Staging → Gold)</td>
+<td align="left"><code>great-expectations</code> (GX)</td>
+<td align="left">Декларативные наборы ожиданий (<em>Expectation Suites</em>), распределения, автогенерация HTML-отчётов (<em>Data Docs</em>)</td>
+<td align="left">Работает поверх SQL, Spark, Pandas; удобен для аудита и бизнеса</td>
+</tr>
+<tr>
+<td align="left"><strong>Audit / YAML-правила</strong> (SQL / Spark / Pandas)</td>
+<td align="left"><code>soda-core</code> (<code>soda-core-postgres</code>)</td>
+<td align="left">Читаемые YAML-проверки (<code>SodaCL</code>): freshness, schema drift, anomalies, сверки между таблицами</td>
+<td align="left">Очень лёгкий порог входа, удобно хранить в Git и запускать в CI</td>
+</tr>
+<tr>
+<td align="left"><strong>Быстрые сверки и I/O</strong></td>
+<td align="left"><code>sqlalchemy</code>, <code>psycopg</code>, <code>duckdb</code>, <code>polars</code></td>
+<td align="left">Подключение к БД, транзакции WAP, мгновенные SQL-сверки локальных Parquet/CSV без тяжёлой БД</td>
+<td align="left"><code>DuckDB</code> и <code>Polars</code> обрабатывают миллионы строк за доли секунды</td>
+</tr>
+</tbody>
+</table>
+
+<p>Базовая установка стека:</p>
+<pre><code class="language-bash">pip install pydantic pandera pandas polars sqlalchemy psycopg[binary] duckdb great-expectations soda-core-postgres</code></pre>
+
+<hr>
+
+<h2>2. Паттерн Write-Audit-Publish (WAP) и карантин (DLQ)</h2>
+<p>Вместо того чтобы писать данные сразу в прод-витрину и «молиться», чтобы проверки прошли, зрелые ETL-пайплайны используют паттерн <strong>Write-Audit-Publish (WAP)</strong>:</p>
+<ol>
+<li><strong>Write (Запись):</strong> батч пишется во временную/staging-таблицу (пользователи BI её не видят).</li>
+<li><strong>Audit (Проверка):</strong> прямо в коде пайплайна срабатывает <em>Circuit Breaker</em> — набор проверок на <code>Pandera</code> / <code>Great Expectations</code> / <code>Soda</code>.</li>
+<li><strong>Publish (Публикация) или Quarantine (Карантин):</strong> если проверки зелёные, данные атомарно публикуются в прод-витрину. Если есть ошибки — битые строки (или весь батч) уходят в <code>quarantine</code>-таблицу, а команда получает алерт в Slack/Telegram.</li>
+</ol>
+
+<p><img src="courses/data-etl-testing/assets/wap_circuit_breaker.jpg" alt="Паттерн Write-Audit-Publish и карантин DLQ"></p>
+
+<hr>
+
+<h2>3. <code>Pydantic v2</code> — контрактная валидация и карантин на этапе Extract</h2>
+<p><code>Pydantic</code> идеален, когда вы забираете JSON из REST API, Kafka или построчно разбираете сырые события. Невалидные записи не роняют весь батч, а аккуратно складываются в карантин с текстом причины:</p>
+
+<pre><code class="language-python">from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Literal
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
+
+class RawOrderContract(BaseModel):
+    order_id: str = Field(pattern=r"^ORD-\d{8}$")
+    user_id: int = Field(gt=0)
+    total_amount: Decimal = Field(ge=0, decimal_places=2)
+    currency: Literal["RUB", "USD", "EUR", "KZT"]
+    status: Literal["created", "paid", "shipped", "delivered", "cancelled", "refunded"]
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def must_be_utc(cls, v: datetime) -&gt; datetime:
+        if v.tzinfo is None:
+            raise ValueError("created_at должен содержать таймзону (UTC)")
+        return v.astimezone(timezone.utc)
+
+
+def extract_with_quarantine(raw_records: list[dict]):
+    valid_rows, quarantine_rows = [], []
+
+    for rec in raw_records:
+        try:
+            validated = RawOrderContract.model_validate(rec)
+            valid_rows.append(validated.model_dump())
+        except ValidationError as exc:
+            quarantine_rows.append({
+                "raw_payload": rec,
+                "error_reason": exc.errors(),
+                "failed_at": datetime.now(timezone.utc).isoformat(),
+            })
+
+    # Circuit Breaker: если доля брака &gt; 5%, останавливаем весь пайплайн!
+    total = len(raw_records)
+    if total &gt; 0 and len(quarantine_rows) / total &gt; 0.05:
+        raise RuntimeError(
+            f"Circuit Breaker: доля битых записей {len(quarantine_rows)}/{total} превысила 5%!"
+        )
+
+    return valid_rows, quarantine_rows
+</code></pre>
+
+<hr>
+
+<h2>4. <code>Pandera</code> — встраивание проверок прямо в Transform-функции</h2>
+<p><strong>Pandera</strong> позволяет описывать строгие схемы и бизнес-инварианты для <code>pandas</code>, <code>polars</code> и <code>pyspark</code> DataFrames и вешать их <strong>декораторами</strong> прямо на функции трансформации. Параметр <code>lazy=True</code> собирает <em>все</em> нарушения за один проход, а не падает на первой ошибке.</p>
+
+<pre><code class="language-python">import pandas as pd
+import pandera.pandas as pa
+from pandera.typing import DataFrame, Series
+
+
+class CleanOrdersSchema(pa.DataFrameModel):
+    order_id: Series[str] = pa.Field(unique=True, str_matches=r"^ORD-\d{8}$")
+    user_id: Series[int] = pa.Field(gt=0, nullable=False)
+    gross_amount: Series[float] = pa.Field(ge=0)
+    discount_amount: Series[float] = pa.Field(ge=0)
+    net_amount: Series[float] = pa.Field(ge=0)
+    currency: Series[str] = pa.Field(isin=["RUB", "USD", "EUR", "KZT"])
+
+    # Межколоночный бизнес-инвариант (проверка формулы на всём DataFrame!)
+    @pa.dataframe_check
+    def check_net_formula(cls, df: pd.DataFrame) -&gt; Series[bool]:
+        expected = (df["gross_amount"] - df["discount_amount"]).round(2)
+        return (df["net_amount"].round(2) - expected).abs() &lt;= 0.01
+
+    @pa.dataframe_check
+    def discount_not_greater_than_gross(cls, df: pd.DataFrame) -&gt; Series[bool]:
+        return df["discount_amount"] &lt;= df["gross_amount"]
+
+    class Config:
+        strict = True   # запрет неожиданных лишних колонок (Schema Drift!)
+        coerce = True   # контролируемое приведение типов
+
+
+@pa.check_output(CleanOrdersSchema, lazy=True)
+def transform_orders(raw_df: pd.DataFrame) -&gt; DataFrame[CleanOrdersSchema]:
+    df = raw_df.copy()
+    df["order_id"] = df["order_id"].str.strip().str.upper()
+    df["discount_amount"] = df["discount_amount"].fillna(0.0)
+    df["net_amount"] = (df["gross_amount"] - df["discount_amount"]).round(2)
+    df = df.drop_duplicates(subset=["order_id"], keep="last")
+    return df
+</code></pre>
+
+<div class="tip-card" style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid #10b981; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>🚀 Совет для продакшена:</strong> Если нужно отделить битые строки от хороших (вместо падения всего батча), в Pandera поймайте <code>SchemaErrors</code>: в <code>err.failure_cases</code> лежат точные индексы и причины ошибок. Удалите их из <code>df</code> и запишите в таблицу <code>quarantine_orders</code>, а остаток отправьте дальше.
+</div>
+
+<hr>
+
+<h2>5. <code>Great Expectations (GX 1.x)</code> — Quality Gate перед публикацией</h2>
+<p><strong>Great Expectations</strong> хорош как единый слой аудита между <code>Staging</code> и <code>Gold</code>: проверки читаемы даже менеджерам и аналитикам, а результат автоматически рендерится в красивые HTML-отчёты (<em>Data Docs</em>). Ниже — актуальный пример в стиле GX 1.x:</p>
+
+<pre><code class="language-python">import great_expectations as gx
+import pandas as pd
+
+
+def run_gx_quality_gate(df: pd.DataFrame) -&gt; None:
+    context = gx.get_context(mode="ephemeral")
+
+    data_source = context.data_sources.add_pandas(name="staging_orders_src")
+    data_asset = data_source.add_dataframe_asset(name="staging_orders")
+    batch_def = data_asset.add_batch_definition_whole_dataframe("daily_batch")
+
+    suite = context.suites.add(gx.ExpectationSuite(name="orders_quality_suite"))
+    suite.add_expectation(
+        gx.expectations.ExpectTableRowCountToBeBetween(min_value=1, max_value=10_000_000)
+    )
+    suite.add_expectation(
+        gx.expectations.ExpectColumnValuesToBeUnique(column="order_id")
+    )
+    suite.add_expectation(
+        gx.expectations.ExpectColumnValuesToNotBeNull(column="order_id")
+    )
+    suite.add_expectation(
+        gx.expectations.ExpectColumnValuesToBeBetween(
+            column="net_amount", min_value=0, mostly=0.999  # допускаем 0.1% краевых кейсов
+        )
+    )
+    suite.add_expectation(
+        gx.expectations.ExpectColumnValuesToBeInSet(
+            column="currency", value_set=["RUB", "USD", "EUR", "KZT"]
+        )
+    )
+
+    validation_def = context.validation_definitions.add(
+        gx.ValidationDefinition(name="orders_val", data=batch_def, suite=suite)
+    )
+    result = validation_def.run(batch_parameters={"dataframe": df})
+
+    if not result.success:
+        failed = [r for r in result.results if not r.success]
+        raise RuntimeError(f"GX Quality Gate FAILED! Нарушений: {len(failed)} → публикация остановлена.")
+</code></pre>
+
+<hr>
+
+<h2>6. <code>Soda Core</code> — декларативные YAML-проверки поверх PostgreSQL</h2>
+<p>Если вы не хотите писать много Python-кода для проверок таблиц прямо в БД, используйте <strong>Soda Core</strong> и язык <code>SodaCL</code>:</p>
+
+<pre><code class="language-yaml"># checks/orders_checks.yml
+checks for silver.fact_orders:
+  - row_count &gt; 0
+  - missing_count(order_id) = 0
+  - duplicate_count(order_id) = 0
+  - invalid_count(currency) = 0:
+      valid values: [RUB, USD, EUR, KZT]
+  - invalid_percent(email) &lt; 5%:
+      valid format: email
+  - failed rows:
+      name: "net_amount не может быть отрицательным"
+      fail query: |
+        SELECT order_id, net_amount
+        FROM silver.fact_orders
+        WHERE net_amount &lt; 0
+  - freshness(loaded_at) &lt; 2h
+  - row_count same as raw.orders:
+      filter: order_date = CURRENT_DATE - 1
+</code></pre>
+
+<pre><code class="language-python">from soda.scan import Scan
+
+
+def run_soda_gate() -&gt; None:
+    scan = Scan()
+    scan.set_data_source_name("dwh_postgres")
+    scan.add_configuration_yaml_file("soda/configuration.yml")
+    scan.add_sodacl_yaml_file("checks/orders_checks.yml")
+    scan.execute()
+
+    if scan.has_check_fails():
+        raise RuntimeError(f"Soda Quality Gate FAILED:\n{scan.get_logs_text()}")
+</code></pre>
+
+<hr>
+
+<h2>7. <code>DuckDB</code> — мгновенные SQL-сверки без поднятия БД</h2>
+<p>Когда пайплайн работает с файлами <code>Parquet</code> или <code>CSV</code> в S3/локально, <strong>DuckDB</strong> позволяет выполнять полноценный SQL-аудит за миллисекунды прямо внутри Python-процесса:</p>
+
+<pre><code class="language-python">import duckdb
+
+def assert_parquet_reconciliation(src_path: str, tgt_path: str) -&gt; None:
+    con = duckdb.connect()
+    diff_rows = con.execute(f"""
+        SELECT
+            (SELECT COUNT(*) FROM read_parquet('{src_path}')) AS src_cnt,
+            (SELECT COUNT(*) FROM read_parquet('{tgt_path}')) AS tgt_cnt,
+            (SELECT ROUND(SUM(net_amount), 2) FROM read_parquet('{src_path}')) AS src_sum,
+            (SELECT ROUND(SUM(net_amount), 2) FROM read_parquet('{tgt_path}')) AS tgt_sum
+    """).fetchone()
+
+    src_cnt, tgt_cnt, src_sum, tgt_sum = diff_rows
+    assert src_cnt == tgt_cnt, f"Расхождение строк: src={src_cnt}, tgt={tgt_cnt}"
+    assert abs((src_sum or 0) - (tgt_sum or 0)) &lt;= 0.01, f"Расхождение сумм: src={src_sum}, tgt={tgt_sum}"
+</code></pre>
+
+<hr>
+
+<h2>✍️ Практическое задание: выберите стек для пайплайна</h2>
+<blockquote>
+<p><strong>Задание:</strong> Вы строите ETL-пайплайн на Python: раз в час забираете JSON-события платежей из REST API, преобразуете их в <code>Polars</code>/<code>Pandas</code> DataFrame (обогащаете курсами валют, считаете комиссии), сохраняете в <code>staging.payments</code> в PostgreSQL и затем публикуете в <code>gold.dm_revenue</code>.</p>
+<p>Распределите инструменты (<code>Pydantic</code>, <code>Pandera</code>, <code>Soda Core / GX</code>, <code>Circuit Breaker / Quarantine</code>) по каждому шагу и объясните свой выбор.</p>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить архитектуру автопроверок</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонное решение">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонная схема встраивания проверок:</span>
+      </div>
+      <div class="answer-content">
+        <ol>
+          <li><strong>Extract (JSON из REST API) → <code>Pydantic v2</code> + Quarantine:</strong> валидирует каждую запись, отлавливает смену схемы API (Schema Drift) и отправляет единичные битые события в карантин. Если брак &gt; порога — <code>Circuit Breaker</code> останавливает джобу.</li>
+          <li><strong>Transform (DataFrame) → <code>Pandera</code>:</strong> декораторы <code>@pa.check_input</code> / <code>@pa.check_output</code> гарантируют отсутствие <code>NULL</code>, уникальность PK, корректный расчёт комиссии и неотрицательную итоговую сумму прямо внутри трансформации.</li>
+          <li><strong>Audit (<code>staging.payments</code> перед публикацией в <code>gold.dm_revenue</code>) → <code>Soda Core</code> или <code>Great Expectations</code>:</strong> выполняет WAP-аудит на уровне SQL-таблицы (свежесть, сверка с предыдущими слоями, отсутствие аномальных скачков объёма, генерация Data Docs для команды).</li>
+          <li><strong>Publish:</strong> выполняется атомарный <code>DELETE + INSERT</code> в транзакции (или <code>SWAP</code>), только если шаг Audit завершился со статусом <code>SUCCESS</code>.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Зачем в <code>Pandera</code> указывать <code>lazy=True</code> и <code>strict=True</code>?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><code>lazy=True</code> заставляет Pandera проверить <em>все</em> правила на всём DataFrame и вернуть полный отчёт о нарушениях (а не падать на первой же ошибке). <code>strict=True</code> запрещает неожиданные лишние колонки, мгновенно отлавливая несогласованный <em>Schema Drift</em> со стороны источника.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/08_pytest_and_automated_etl_testing">Модулю 8: Автоматизация тестирования ETL на PyTest и стендах</a>, где соберём полноценный фреймворк автотестов с <code>Faker</code>, <code>chispa</code> и изолированным PostgreSQL в <code>testcontainers</code>!</p>

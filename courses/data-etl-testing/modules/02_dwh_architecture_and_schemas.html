@@ -1,0 +1,236 @@
+<h1>Модуль 2: Архитектура DWH и моделирование данных</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Разобраться в устройстве современного хранилища данных (DWH), отличиях OLTP от OLAP, слоях данных (<code>Bronze / Silver / Gold</code>, <code>ODS / DDS / DM</code>), схемах моделирования («Звезда», «Снежинка», обзор Data Vault) и типах ключей — чтобы понимать, <em>что именно и на каком слое</em> тестировать.</p>
+</blockquote>
+<hr>
+
+<h2>1. OLTP vs OLAP: два разных мира баз данных</h2>
+<p>Операционная база данных интернет-магазина (OLTP) и аналитическое хранилище (OLAP / DWH) оптимизированы под противоположные задачи. Путать их требования при тестировании — частая ошибка новичков.</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Характеристика</th>
+<th align="left">OLTP (Онлайн-транзакции)</th>
+<th align="left">OLAP / DWH (Аналитика)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Примеры СУБД</strong></td>
+<td align="left">PostgreSQL, MySQL, Oracle</td>
+<td align="left">ClickHouse, BigQuery, Snowflake, Greenplum, Trino</td>
+</tr>
+<tr>
+<td align="left"><strong>Основная задача</strong></td>
+<td align="left">Быстрое создание/обновление одного заказа</td>
+<td align="left">Агрегация миллионов заказов за 3 года</td>
+</tr>
+<tr>
+<td align="left"><strong>Модель данных</strong></td>
+<td align="left">Сильно нормализованная (3NF) — минимум дублирования</td>
+<td align="left">Денормализованная («Звезда» / широкие витрины) — максимум скорости чтения</td>
+</tr>
+<tr>
+<td align="left"><strong>История изменений</strong></td>
+<td align="left">Обычно хранит только текущее состояние</td>
+<td align="left">Хранит полную историю (SCD, снепшоты)</td>
+</tr>
+<tr>
+<td align="left"><strong>Характерные проверки</strong></td>
+<td align="left">CRUD, транзакции, блокировки, ограничения (constraints)</td>
+<td align="left">Полнота, сверки агрегатов, отсутствие дублей, историчность, SLA загрузки</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>2. Слои хранилища данных (Medallion Architecture)</h2>
+<p>Данные почти никогда не летят из продакшен-БД напрямую в дашборд директора. Они проходят через несколько слоёв очистки и моделирования. В разных компаниях слои называют по-разному (<code>Bronze / Silver / Gold</code>, <code>Raw / Staging / Core / Mart</code> или <code>STG / DDS / DM</code>), но суть одна и та же.</p>
+
+<p><img src="courses/data-etl-testing/assets/dwh_medallion_layers.jpg" alt="Слои архитектуры DWH: Bronze, Silver, Gold"></p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Слой</th>
+<th align="left">Альтернативные названия</th>
+<th align="left">Назначение</th>
+<th align="left">Ключевые автотесты</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Bronze</strong></td>
+<td align="left">Raw, Staging, STG, Landing</td>
+<td align="left">Точная копия сырых данных из источника + техполя (<code>_loaded_at</code>, <code>_source</code>, <code>_batch_id</code>)</td>
+<td align="left">Свежесть, совпадение количества строк с источником, отсутствие поломки формата/кодировки, контроль Schema Drift</td>
+</tr>
+<tr>
+<td align="left"><strong>Silver</strong></td>
+<td align="left">ODS, DDS, Core, Clean, Integrated</td>
+<td align="left">Очищенные, типизированные, дедуплицированные данные из разных источников, приведённые к единым справочникам и SCD</td>
+<td align="left">Уникальность PK, <code>NOT NULL</code>, форматы, маппинг, ссылочная целостность (FK), отсутствие пересечений интервалов SCD Type 2</td>
+</tr>
+<tr>
+<td align="left"><strong>Gold</strong></td>
+<td align="left">DM (Data Mart), Marts, Presentation</td>
+<td align="left">Бизнес-витрины и агрегаты под BI-дашборды (выручка по дням, LTV, когорты, фичи для ML)</td>
+<td align="left">Reconciliation с Silver/Source, точность формул и округлений, проверка бизнес-правил (<code>revenue ≥ 0</code>), отсутствие аномальных скачков</td>
+</tr>
+</tbody>
+</table>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>💡 Зачем тестировать каждый слой отдельно?</strong> Если вы проверите только итоговую витрину <code>Gold</code> и найдёте расхождение выручки на 15%, придётся вручную распутывать весь конвейер. Когда автотесты стоят на границах <code>Source → Bronze</code>, <code>Bronze → Silver</code> и <code>Silver → Gold</code>, ошибка сразу локализуется за секунды.
+</div>
+
+<hr>
+
+<h2>3. Модели данных в DWH: Звезда, Снежинка и Data Vault</h2>
+
+<h3>Схема «Звезда» (Star Schema)</h3>
+<p>Самая популярная модель для аналитических витрин. В центре находится <strong>таблица фактов (Fact)</strong> с числовыми метриками и событиями, а вокруг — денормализованные <strong>таблицы измерений (Dimensions)</strong>, описывающие контекст («кто», «что», «где», «когда»).</p>
+
+<pre><code class="language-mermaid">flowchart TB
+    F["ТАБЛИЦА ФАКТОВ: fact_orders&lt;br/&gt;order_sk, user_sk, product_sk, date_sk&lt;br/&gt;qty, unit_price, discount_amt, net_revenue"]
+    D1["ИЗМЕРЕНИЕ: dim_users&lt;br/&gt;user_sk, user_id, segment&lt;br/&gt;city, country, valid_from, valid_to"]
+    D2["ИЗМЕРЕНИЕ: dim_products&lt;br/&gt;product_sk, product_id, name&lt;br/&gt;category_name, brand_name"]
+    D3["ИЗМЕРЕНИЕ: dim_date&lt;br/&gt;date_sk, full_date, month&lt;br/&gt;quarter, year, is_weekend"]
+
+    D1 --&gt;|"1 : N"| F
+    D2 --&gt;|"1 : N"| F
+    D3 --&gt;|"1 : N"| F
+
+    classDef fact fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#ffffff;
+    classDef dim fill:#0f172a,stroke:#06b6d4,stroke-width:1.5px,color:#f1f5f9;
+    class F fact;
+    class D1,D2,D3 dim;
+</code></pre>
+
+<ul>
+<li><strong>Схема «Снежинка» (Snowflake Schema):</strong> измерения дополнительно нормализованы (например, <code>dim_products → dim_subcategories → dim_categories</code>). Экономит место, но требует больше <code>JOIN</code>-ов, а значит — выше риск потери строк или размножения записей (<em>fan-out</em>).</li>
+<li><strong>Data Vault (кратко):</strong> используется в крупных энтерпрайз-DWH для гибкой интеграции множества источников. Состоит из <strong>Hubs</strong> (бизнес-ключи), <strong>Links</strong> (связи между сущностями) и <strong>Satellites</strong> (атрибуты и вся история изменений). Главные тесты: уникальность hash-ключей, отсутствие «висячих» ссылок в Links, корректность <code>load_dts</code> и <code>hash_diff</code> в Satellites.</li>
+</ul>
+
+<hr>
+
+<h2>4. Ключи в DWH: почему это важно для QA</h2>
+<table>
+<thead>
+<tr>
+<th align="left">Тип ключа</th>
+<th align="left">Пример</th>
+<th align="left">Зачем нужен</th>
+<th align="left">Что проверять автотестом</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Натуральный (бизнес-ключ)</strong></td>
+<td align="left"><code>user_id = 481516</code>, <code>sku = 'IPH-16'</code></td>
+<td align="left">Идентифицирует сущность в системе-источнике</td>
+<td align="left">Не меняется ли формат (регистр, пробелы, ведущие нули) при загрузке</td>
+</tr>
+<tr>
+<td align="left"><strong>Суррогатный ключ (SK)</strong></td>
+<td align="left"><code>user_sk = 900123</code> или <code>md5(user_id || valid_from)</code></td>
+<td align="left">Уникально идентифицирует строку <em>внутри DWH</em> (включая разные версии в SCD Type 2)</td>
+<td align="left">Строгая уникальность (<code>UNIQUE</code>) и <code>NOT NULL</code>, детерминированность при пересчёте</td>
+</tr>
+<tr>
+<td align="left"><strong>Внешний ключ (FK)</strong></td>
+<td align="left"><code>fact_orders.user_sk → dim_users.user_sk</code></td>
+<td align="left">Связывает факты и измерения</td>
+<td align="left">Отсутствие «сирот» (orphan records); неизвестные ссылки маппятся в спецзапись <code>user_sk = -1 ('Unknown')</code></td>
+</tr>
+<tr>
+<td align="left"><strong>Составной ключ</strong></td>
+<td align="left"><code>(order_id, line_item_id)</code></td>
+<td align="left">Задаёт зерно (<em>grain</em>) таблицы фактов</td>
+<td align="left">Уникальность <em>именно комбинации</em> столбцов, а не каждого по отдельности</td>
+</tr>
+</tbody>
+</table>
+
+<div class="tip-card" style="background: rgba(244, 63, 94, 0.08); border-left: 4px solid #f43f5e; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>⚠️ Опасность «размножения строк» (Fan-out / Join Explosion):</strong> Если вы соединяете <code>fact_orders</code> с таблицей <code>dim_users</code> (SCD Type 2) только по бизнес-ключу <code>user_id</code>, забыв про условие текущей версии или интервал дат (<code>order_date BETWEEN valid_from AND valid_to</code>), один заказ «размножится» на столько строк, сколько было версий клиента! Итог — <strong>искусственно завышенная выручка</strong>.
+</div>
+
+<hr>
+
+<h2>5. Зерно таблицы (Grain) — отправная точка любого теста</h2>
+<p>Перед написанием первого автотеста для таблицы всегда сформулируйте её <strong>зерно (grain)</strong> — ответ на вопрос: <em>«Что означает ровно одна строка этой таблицы?»</em></p>
+<ul>
+<li><code>fact_orders</code>: одна строка = один заказ (уникальность по <code>order_id</code>).</li>
+<li><code>fact_order_items</code>: одна строка = одна позиция товара в заказе (уникальность по <code>order_id, item_id</code>).</li>
+<li><code>dm_daily_revenue</code>: одна строка = выручка за один календарный день в одном регионе (уникальность по <code>dt, region_code</code>).</li>
+</ul>
+<p>Зная зерно, вы мгновенно получаете первый обязательный автотест таблицы — <strong>проверку уникальности зерна</strong> (и в <code>SQL</code>, и в <code>Pandera</code>, и в <code>dbt</code>).</p>
+
+<hr>
+
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Какое критическое последствие возникнет, если при построении витрины <code>dm_orders</code> сделать <code>JOIN</code> таблицы фактов со справочником клиентов (SCD Type 2) только по <code>user_id</code>?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Произойдёт <strong>fan-out (размножение строк)</strong>: если клиент менял сегмент или адрес 3 раза, в <code>dim_users</code> у него 3 строки с одним <code>user_id</code>. Каждый его заказ продублируется 3 раза, и итоговая выручка в витрине будет завышена. Нужно соединять по суррогатному ключу <code>user_sk</code> либо по <code>user_id</code> с фильтром попадания даты заказа в интервал <code>[valid_from, valid_to)</code>.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+
+<li>
+<p><strong>Зачем в аналитических таблицах используют суррогатный ключ (например, <code>md5</code>-хэш или автоинкремент), если у клиента уже есть <code>user_id</code> из PostgreSQL?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <ol>
+          <li>В <strong>SCD Type 2</strong> у одного <code>user_id</code> существует несколько строк (версий) — уникальным ключом строки может быть только суррогатный ключ.</li>
+          <li>При объединении данных из нескольких систем-источников ID могут пересекаться (клиент <code>42</code> в CRM и клиент <code>42</code> в мобильном приложении — разные люди).</li>
+          <li>Независимость DWH от изменений форматов/перенумерации в источниках и единый спецключ <code>-1</code> для неизвестных сущностей.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/03_data_quality_and_contracts">Модулю 3: Качество данных (Data Quality) и контракты данных</a>, где научимся формализовать требования к данным и защищать пайплайн от Schema Drift.</p>

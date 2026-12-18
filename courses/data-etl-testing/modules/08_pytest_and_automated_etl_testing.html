@@ -1,0 +1,269 @@
+<h1>Модуль 8: Автоматизация тестирования ETL на PyTest и стендах</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Собрать промышленную архитектуру автотестов для ETL-пайплайна на <strong><code>pytest</code></strong>: научиться писать быстрые unit-тесты трансформаций, генерировать тестовые и граничные данные (<code>Faker</code>, фабрики, Golden Datasets), сравнивать DataFrames (<code>assert_frame_equal</code>, <code>chispa</code>), поднимать изолированные стенды в <strong><code>testcontainers</code></strong> (PostgreSQL) и автоматизировать <strong>тест идемпотентности</strong>.</p>
+</blockquote>
+<hr>
+
+<h2>1. Архитектура автотестового проекта для ETL</h2>
+<p>Чтобы автотесты легко читались, быстро запускались в CI и не превратились в спагетти, разделяйте их по уровням пирамиды:</p>
+
+<pre><code class="language-text">etl-project/
+├── src/etl/
+│   ├── extract.py              # Pydantic-контракт + quarantine
+│   ├── transform.py            # чистые функции трансформации + Pandera
+│   └── load.py                 # транзакционный Write-Audit-Publish
+├── checks/
+│   └── orders_checks.yml       # SodaCL / GX правила
+├── tests/
+│   ├── conftest.py             # фикстуры: PostgreSQL testcontainer, фабрики
+│   ├── unit/
+│   │   ├── test_extract.py     # тесты контракта и Circuit Breaker (мс)
+│   │   └── test_transform.py   # параметризованные тесты логики и edge cases
+│   ├── integration/
+│   │   ├── test_pipeline_e2e.py      # полный прогон Extract → Transform → Load
+│   │   └── test_idempotency.py       # двойной запуск = 0 дублей и тот же хэш
+│   └── data/
+│       ├── orders_input.csv    # входной Golden Dataset
+│       └── orders_expected.csv # эталонный выход
+└── pyproject.toml
+</code></pre>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>💡 Главный секрет тестируемости ETL:</strong> Отделяйте <em>чистую логику трансформаций</em> (<code>DataFrame → DataFrame</code>) от побочных эффектов ввода-вывода (чтение S3, запись в PostgreSQL, HTTP-вызовы). Тогда 80% бизнес-правил покрываются мгновенными unit-тестами без Docker и сети!
+</div>
+
+<hr>
+
+<h2>2. Unit-тесты трансформаций: <code>pytest</code> + <code>assert_frame_equal</code></h2>
+<p>В <code>pandas</code> не используйте <code>df1 == df2</code>! Для надёжного сравнения DataFrames существует <code>pandas.testing.assert_frame_equal</code> (умеет игнорировать порядок строк/колонок, проверять точность float и типы):</p>
+
+<pre><code class="language-python"># tests/unit/test_transform.py
+import pandas as pd
+import pandera.errors
+import pytest
+from pandas.testing import assert_frame_equal
+
+from src.etl.transform import transform_orders
+
+
+def test_transform_cleans_deduplicates_and_calculates_net():
+    raw_df = pd.DataFrame([
+        # дубль: более ранняя версия заказа должна быть отброшена
+        {"order_id": " ord-00000001 ", "user_id": 10, "gross_amount": 1000.0,
+         "discount_amount": 100.0, "currency": "RUB"},
+        # актуальная версия с NULL в скидке (должна стать 0.0)
+        {"order_id": "ord-00000001", "user_id": 10, "gross_amount": 1000.0,
+         "discount_amount": None, "currency": "RUB"},
+        {"order_id": "ORD-00000002", "user_id": 20, "gross_amount": 500.55,
+         "discount_amount": 50.55, "currency": "USD"},
+    ])
+
+    actual = transform_orders(raw_df).sort_values("order_id").reset_index(drop=True)
+
+    expected = pd.DataFrame([
+        {"order_id": "ORD-00000001", "user_id": 10, "gross_amount": 1000.0,
+         "discount_amount": 0.0, "net_amount": 1000.0, "currency": "RUB"},
+        {"order_id": "ORD-00000002", "user_id": 20, "gross_amount": 500.55,
+         "discount_amount": 50.55, "net_amount": 450.0, "currency": "USD"},
+    ])
+
+    assert_frame_equal(actual, expected, check_like=True, rtol=1e-4)
+
+
+@pytest.mark.parametrize("gross,discount", [
+    (100.0, 150.0),   # скидка больше суммы заказа
+    (-50.0, 0.0),     # отрицательная сумма
+])
+def test_transform_rejects_invalid_amounts_via_pandera(gross, discount):
+    bad_df = pd.DataFrame([
+        {"order_id": "ORD-00000099", "user_id": 1, "gross_amount": gross,
+         "discount_amount": discount, "currency": "RUB"}
+    ])
+
+    with pytest.raises(pandera.errors.SchemaErrors):
+        transform_orders(bad_df)
+</code></pre>
+
+<p><strong>А если вы работаете с PySpark?</strong> Используйте библиотеку <strong><code>chispa</code></strong> — она даёт такую же удобную диагностику с красивым diff-выводом сломанных ячеек:</p>
+
+<pre><code class="language-python">from chispa.dataframe_comparer import assert_df_equality
+
+def test_spark_transform(spark):
+    src = spark.createDataFrame([("ord-1", 100.0)], ["order_id", "amount"])
+    actual = clean_spark_orders(src)
+    expected = spark.createDataFrame([("ORD-1", 100.0)], ["order_id", "amount"])
+
+    assert_df_equality(actual, expected, ignore_row_order=True, ignore_nullable=True)
+</code></pre>
+
+<hr>
+
+<h2>3. Генерация синтетических тестовых данных с <code>Faker</code></h2>
+<p>Никогда не тащите реальные персональные данные клиентов (PII) из прода в Git или тестовый CI! Вместо этого создавайте воспроизводимые фабрики с фиксированным <code>seed</code>:</p>
+
+<pre><code class="language-python"># tests/factories.py
+from datetime import datetime, timezone
+from faker import Faker
+
+fake = Faker("ru_RU")
+Faker.seed(42)  # детерминированные данные: тест не флакает!
+
+
+def make_order(**overrides) -&gt; dict:
+    base = {
+        "order_id": f"ORD-{fake.unique.random_number(digits=8, fix_len=True)}",
+        "user_id": fake.random_int(min=1, max=100_000),
+        "total_amount": f"{fake.pydecimal(left_digits=4, right_digits=2, positive=True)}",
+        "currency": fake.random_element(["RUB", "USD", "EUR", "KZT"]),
+        "status": "paid",
+        "created_at": datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc).isoformat(),
+    }
+    base.update(overrides)
+    return base
+</code></pre>
+
+<p>Обратите внимание на мощь <code>make_order(total_amount="-10.00")</code> или <code>make_order(currency="XYZ")</code>: в тесте вы явно задаёте <em>только то поле</em>, которое проверяете, а остальные заполняются валидным шумом.</p>
+
+<hr>
+
+<h2>4. Изолированный стенд в CI: <code>testcontainers</code> + PostgreSQL</h2>
+<p>Чтобы тестировать реальные SQL-запросы, транзакции <code>DELETE + INSERT</code>, <code>UPSERT</code>, индексы и типы PostgreSQL (а не поддельный SQLite, у которого другой диалект!), используйте <strong><code>testcontainers</code></strong>. Он сам поднимает чистый Docker-контейнер PostgreSQL на время прогона тестов и удаляет его после.</p>
+
+<pre><code class="language-python"># tests/conftest.py
+import pytest
+from sqlalchemy import create_engine, text
+from testcontainers.postgres import PostgresContainer
+
+
+@pytest.fixture(scope="session")
+def pg_engine():
+    with PostgresContainer("postgres:16-alpine") as postgres:
+        engine = create_engine(postgres.get_connection_url())
+        with engine.begin() as conn:
+            conn.execute(text("CREATE SCHEMA IF NOT EXISTS silver;"))
+            conn.execute(text("CREATE SCHEMA IF NOT EXISTS gold;"))
+            conn.execute(text("""
+                CREATE TABLE silver.fact_orders (
+                    order_id        TEXT PRIMARY KEY,
+                    user_id         INT NOT NULL,
+                    order_date      DATE NOT NULL,
+                    gross_amount    NUMERIC(12,2) NOT NULL,
+                    discount_amount NUMERIC(12,2) NOT NULL,
+                    net_amount      NUMERIC(12,2) NOT NULL,
+                    currency        TEXT NOT NULL
+                );
+            """))
+        yield engine
+        engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def clean_tables(pg_engine):
+    # Гарантируем изоляцию каждого теста
+    with pg_engine.begin() as conn:
+        conn.execute(text("TRUNCATE TABLE silver.fact_orders;"))
+</code></pre>
+
+<hr>
+
+<h2>5. Автотест идемпотентности и сквозного запуска (E2E)</h2>
+<p>Теперь соберём интеграционный тест, который прогоняет загрузку <strong>дважды подряд</strong> на одних и тех же данных и проверяет полное совпадение снимков таблицы:</p>
+
+<pre><code class="language-python"># tests/integration/test_idempotency.py
+import pandas as pd
+from pandas.testing import assert_frame_equal
+
+from src.etl.load import load_orders_idempotent
+from src.etl.transform import transform_orders
+
+
+def test_load_is_idempotent_on_retry(pg_engine):
+    raw_df = pd.DataFrame([
+        {"order_id": "ORD-00000001", "user_id": 10, "gross_amount": 1000.0,
+         "discount_amount": 100.0, "currency": "RUB"},
+        {"order_id": "ORD-00000002", "user_id": 20, "gross_amount": 2500.0,
+         "discount_amount": 0.0, "currency": "RUB"},
+    ])
+    clean_df = transform_orders(raw_df)
+    target_date = "2026-05-10"
+
+    # Первый запуск (штатный)
+    load_orders_idempotent(pg_engine, clean_df, target_date=target_date)
+    snapshot_1 = pd.read_sql(
+        "SELECT * FROM silver.fact_orders ORDER BY order_id", pg_engine
+    )
+
+    # Второй запуск (имитация ретрая Airflow / Backfill)
+    load_orders_idempotent(pg_engine, clean_df, target_date=target_date)
+    snapshot_2 = pd.read_sql(
+        "SELECT * FROM silver.fact_orders ORDER BY order_id", pg_engine
+    )
+
+    assert len(snapshot_1) == 2
+    assert_frame_equal(snapshot_1, snapshot_2)
+</code></pre>
+
+<div class="tip-card" style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid #10b981; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>✅ Golden Dataset тесты:</strong> Для самых критичных финансовых витрин храните в <code>tests/data/</code> небольшой набор эталонных CSV/Parquet файлов (10–30 строк с разными валютами, возвратами, скидками, NULL и таймзонами) и ожидаемый эталон выхода. При любом рефакторинге пайплайна вы мгновенно видите, не «поплыла» ли математика.
+</div>
+
+<hr>
+
+<h2>✍️ Практическое задание: напишите автотест Circuit Breaker</h2>
+<blockquote>
+<p><strong>Задание:</strong> Используя функцию <code>extract_with_quarantine</code> из Модуля 7 и фабрику <code>make_order</code>, напишите два <code>pytest</code>-теста:</p>
+<ol>
+  <li>Из 50 заказов 1 битый (доля брака 2% ≤ 5%): пайплайн <em>не падает</em>, возвращает 49 валидных записей и 1 запись в карантине.</li>
+  <li>Из 20 заказов 3 битых (доля брака 15% &gt; 5%): срабатывает <code>Circuit Breaker</code> (<code>RuntimeError</code>).</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение</div>
+      <div class="self-check-prompt">Нажмите, чтобы увидеть готовые PyTest-тесты</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонное решение">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонный код тестов:</span>
+      </div>
+      <div class="answer-content">
+<pre><code class="language-python">import pytest
+from src.etl.extract import extract_with_quarantine
+from tests.factories import make_order
+
+
+def test_quarantine_isolates_single_bad_record():
+    batch = [make_order() for _ in range(49)]
+    batch.append(make_order(currency="INVALID_CURRENCY"))  # 1/50 = 2%
+
+    valid, quarantine = extract_with_quarantine(batch)
+
+    assert len(valid) == 49
+    assert len(quarantine) == 1
+    assert quarantine[0]["raw_payload"]["currency"] == "INVALID_CURRENCY"
+    assert len(quarantine[0]["error_reason"]) &gt; 0
+
+
+def test_circuit_breaker_stops_pipeline_above_5_percent():
+    batch = [make_order() for _ in range(17)]
+    batch.extend([make_order(total_amount="-100.00") for _ in range(3)])  # 3/20 = 15%
+
+    with pytest.raises(RuntimeError, match="Circuit Breaker"):
+        extract_with_quarantine(batch)
+</code></pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/09_dbt_airflow_and_cicd">Модулю 9: dbt-тесты, Quality Gates в Airflow/Prefect и CI/CD</a> — свяжем наши проверки с оркестратором, GitHub Actions и алертингом!</p>

@@ -1,0 +1,203 @@
+<h1>Модуль 5: Тестирование трансформаций, бизнес-правил и SCD</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Научиться проектировать проверки для всех типовых трансформаций (очистка, маппинг, дедупликация, таймзоны, валюты, округление, агрегации), освоить тестирование медленно меняющихся измерений (<strong>SCD Type 1, Type 2, Type 3</strong>) и закрыть самые частые баги, которые приводят к искажению бизнес-метрик.</p>
+</blockquote>
+<hr>
+
+<h2>1. Матрица проверок типовых трансформаций</h2>
+<p>Этап <strong>Transform</strong> — место, где рождается большинство логических дефектов. Ниже — чек-лист типичных операций и неочевидных edge cases, которые обязательно стоит покрывать автотестами:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Тип трансформации</th>
+<th align="left">Частая ошибка разработчика</th>
+<th align="left">Что проверять в автотестах</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>Очистка строк</strong></td>
+<td align="left"><code>TRIM()</code> убрал пробелы, но не табуляцию / <code>\r\n</code> / неразрывный пробел; не тот регистр</td>
+<td align="left"><code>' Ivan '</code>, <code>'ИВАН'</code>, пустая строка <code>''</code> vs <code>NULL</code>, спецсимволы, кириллица + emoji</td>
+</tr>
+<tr>
+<td align="left"><strong>Дедупликация</strong></td>
+<td align="left">Оставлена случайная строка (нет детерминированного <code>ORDER BY updated_at DESC, id DESC</code>)</td>
+<td align="left">Повторный запуск даёт ровно ту же запись; при равных <code>updated_at</code> есть tie-breaker</td>
+</tr>
+<tr>
+<td align="left"><strong>Таймзоны и даты</strong></td>
+<td align="left">Заказ 23:30 UTC (уже 02:30 MSK следующего дня) попадает не в ту дневную партицию</td>
+<td align="left">Границы суток <code>23:59:59</code> и <code>00:00:00</code>, переход DST, 29 февраля, единая таймзона (UTC)</td>
+</tr>
+<tr>
+<td align="left"><strong>Валюты и округление</strong></td>
+<td align="left">Умножение на курс на дату загрузки вместо даты заказа; потеря копеек при суммировании</td>
+<td align="left">Курс на <code>order_date</code>; выходные дни (берётся последний доступный курс); банковское vs математическое округление</td>
+</tr>
+<tr>
+<td align="left"><strong>Маппинг справочников</strong></td>
+<td align="left">Новое значение в источнике тихо превращается в <code>NULL</code> или падает <code>CASE ELSE</code></td>
+<td align="left">Неизвестный код попадает в <code>'Unknown'</code> + алерт <code>WARN</code>; полнота покрытия <code>enum</code></td>
+</tr>
+<tr>
+<td align="left"><strong>Агрегации и <code>NULL</code></strong></td>
+<td align="left"><code>AVG(discount)</code> игнорирует <code>NULL</code> (завышает среднюю скидку); деление на 0</td>
+<td align="left">Разница между <code>NULL</code> (неизвестно) и <code>0</code> (скидки не было); защита через <code>NULLIF(x, 0)</code></td>
+</tr>
+</tbody>
+</table>
+
+<div class="tip-card" style="background: rgba(244, 63, 94, 0.08); border-left: 4px solid #f43f5e; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>⚠️ Коварный пример с <code>AVG</code> и <code>NULL</code>:</strong> Представьте 4 заказа со скидками <code>[100, 100, NULL, NULL]</code>. В SQL <code>AVG(discount)</code> вернёт <code>100</code> (делит на 2), а <code>AVG(COALESCE(discount, 0))</code> вернёт <code>50</code> (делит на 4)! Всегда фиксируйте в спецификации и тестах, как именно трактуется <code>NULL</code>.
+</div>
+
+<hr>
+
+<h2>2. Медленно меняющиеся измерения (Slowly Changing Dimensions — SCD)</h2>
+<p>Справочники в DWH (клиенты, товары, тарифы, магазины) со временем меняются. Если клиент вчера жил в Казани, а сегодня переехал в Москву, как это отразить в аналитике? Выбор стратегии зависит от бизнес-задачи:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Тип SCD</th>
+<th align="left">Поведение при изменении атрибута</th>
+<th align="left">Что проверяем в тестах</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>SCD Type 1</strong></td>
+<td align="left">Старое значение <strong>перезаписывается</strong> новым (история теряется)</td>
+<td align="left">Количество строк по <code>user_id</code> всегда = 1; значение обновилось; <code>updated_at</code> сдвинулся</td>
+</tr>
+<tr>
+<td align="left"><strong>SCD Type 2</strong></td>
+<td align="left">Добавляется <strong>новая строка</strong> с новым суррогатным ключом и интервалом <code>[valid_from, valid_to)</code></td>
+<td align="left">Закрытие старой версии, открытие новой, <strong>ровно 1 активная версия</strong>, отсутствие нахлёстов и дыр, <code>hash_diff</code> не плодит «пустые» версии при неизменённых данных</td>
+</tr>
+<tr>
+<td align="left"><strong>SCD Type 3</strong></td>
+<td align="left">В той же строке добавляется колонка <code>prev_city</code> рядом с <code>current_city</code></td>
+<td align="left">Старое значение переехало в <code>prev_*</code>; при повторном неизменённом прогоне <code>prev_*</code> не перезатёрлось значением из <code>current_*</code>!</td>
+</tr>
+</tbody>
+</table>
+
+<h3>Жизненный цикл строки в SCD Type 2</h3>
+
+<pre><code class="language-mermaid">flowchart LR
+    V1["Версия 1 (закрыта)&lt;br/&gt;user_sk=101 | user_id=42&lt;br/&gt;city='Казань'&lt;br/&gt;2026-01-01 → 2026-05-10&lt;br/&gt;is_current = FALSE"]
+    EVT["Событие 2026-05-10:&lt;br/&gt;клиент переехал&lt;br/&gt;в Москву"]
+    V2["Версия 2 (активна)&lt;br/&gt;user_sk=205 | user_id=42&lt;br/&gt;city='Москва'&lt;br/&gt;2026-05-10 → 9999-12-31&lt;br/&gt;is_current = TRUE"]
+
+    V1 --&gt;|"Закрываем valid_to"| EVT --&gt;|"Вставляем новую строку"| V2
+
+    classDef old fill:#1e293b,stroke:#64748b,stroke-width:1.5px,color:#cbd5e1;
+    classDef ev fill:#312e81,stroke:#818cf8,stroke-width:1.5px,color:#eef2ff;
+    classDef cur fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5;
+    class V1 old;
+    class EVT ev;
+    class V2 cur;
+</code></pre>
+
+<hr>
+
+<h2>3. Полный набор SQL-автотестов для SCD Type 2</h2>
+<p>Эти 4 запроса закрывают 95% всех багов в исторических измерениях. Их можно положить в <code>PyTest</code> или в кастомные тесты <code>dbt</code>:</p>
+
+<pre><code class="language-sql">-- ТЕСТ 1: У каждого user_id ровно ОДНА текущая версия (is_current = TRUE)
+SELECT user_id, COUNT(*) AS current_cnt
+FROM silver.dim_users
+GROUP BY user_id
+HAVING COUNT(*) FILTER (WHERE is_current = TRUE) &lt;&gt; 1;
+
+-- ТЕСТ 2: Согласованность флага is_current и открытой даты valid_to
+SELECT user_sk, user_id, is_current, valid_to
+FROM silver.dim_users
+WHERE (is_current = TRUE  AND valid_to &lt;&gt; DATE '9999-12-31')
+   OR (is_current = FALSE AND valid_to =  DATE '9999-12-31');
+
+-- ТЕСТ 3: Нет «пустых» версий (соседние строки с одинаковым набором бизнес-атрибутов)
+WITH v AS (
+    SELECT
+        user_id, city, segment, valid_from,
+        LAG(city)    OVER (PARTITION BY user_id ORDER BY valid_from) AS prev_city,
+        LAG(segment) OVER (PARTITION BY user_id ORDER BY valid_from) AS prev_segment
+    FROM silver.dim_users
+)
+SELECT *
+FROM v
+WHERE prev_city IS NOT DISTINCT FROM city
+  AND prev_segment IS NOT DISTINCT FROM segment
+  AND prev_city IS NOT NULL; -- пропускаем первую строку
+
+-- ТЕСТ 4: Нет пересечений и разрывов между интервалами версий
+WITH intervals AS (
+    SELECT
+        user_id,
+        valid_from,
+        valid_to,
+        LEAD(valid_from) OVER (PARTITION BY user_id ORDER BY valid_from) AS next_from
+    FROM silver.dim_users
+)
+SELECT *
+FROM intervals
+WHERE valid_to &lt; valid_from
+   OR (next_from IS NOT NULL AND valid_to &lt;&gt; next_from);
+</code></pre>
+
+<div class="tip-card" style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid #10b981; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>✅ Полуоткрытые интервалы <code>[valid_from, valid_to)</code>:</strong> В современных DWH предпочтительны именно полуоткрытые границы (например, <code>2026-01-01 .. 2026-05-10</code> и следующая <code>2026-05-10 .. 9999-12-31</code>), причём <code>JOIN</code> идёт по условию <code>f.event_ts &gt;= d.valid_from AND f.event_ts &lt; d.valid_to</code>. Это исключает потерю событий в последнюю секунду дня и двойное попадание на стыке дат!
+</div>
+
+<hr>
+
+<h2>✍️ Практическое задание: поймайте баг в SCD Type 2</h2>
+<blockquote>
+<p><strong>Задание:</strong> Посмотрите на результат загрузки таблицы <code>silver.dim_users</code> для одного клиента <code>user_id = 42</code>:</p>
+<table>
+<thead>
+<tr><th>user_sk</th><th>user_id</th><th>city</th><th>segment</th><th>valid_from</th><th>valid_to</th><th>is_current</th></tr>
+</thead>
+<tbody>
+<tr><td>101</td><td>42</td><td>Казань</td><td>standard</td><td>2026-01-01</td><td>2026-04-15</td><td>false</td></tr>
+<tr><td>102</td><td>42</td><td>Москва</td><td>standard</td><td>2026-04-15</td><td>2026-05-01</td><td>false</td></tr>
+<tr><td>103</td><td>42</td><td>Москва</td><td>standard</td><td>2026-05-01</td><td>9999-12-31</td><td>true</td></tr>
+<tr><td>104</td><td>42</td><td>Москва</td><td>vip</td><td>2026-05-10</td><td>9999-12-31</td><td>true</td></tr>
+</tbody>
+</table>
+<p>Перечислите <strong>все дефекты</strong>, которые вы видите в этих 4 строках, и укажите, какой из 4 SQL-тестов выше поймает каждый дефект.</p>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить найденные дефекты</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонное решение">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>3 дефекта в таблице SCD Type 2:</span>
+      </div>
+      <div class="answer-content">
+        <ol>
+          <li><strong>Лишняя «пустая» версия (строка <code>103</code>):</strong> атрибуты <code>city='Москва', segment='standard'</code> полностью совпадают со строкой <code>102</code> (вероятно, сломан расчёт <code>hash_diff</code> или пайплайн не проверил реальное изменение). Поймает <strong>ТЕСТ 3</strong>.</li>
+          <li><strong>Две активные версии одновременно (<code>103</code> и <code>104</code>):</strong> у обеих стоит <code>is_current = true</code> и <code>valid_to = 9999-12-31</code>. Поймает <strong>ТЕСТ 1</strong>.</li>
+          <li><strong>Пересечение интервалов дат:</strong> строка <code>103</code> действует до <code>9999-12-31</code>, хотя строка <code>104</code> начинается с <code>2026-05-10</code> (при <code>JOIN</code> заказы после 10 мая размножатся вдвое!). Поймает <strong>ТЕСТ 4</strong>.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/06_incremental_loads_and_failures">Модулю 6: Инкрементальные загрузки, CDC, идемпотентность и сбои</a> — разберём, как тестировать пайплайн при повторных запусках, опоздавших событиях и падениях источников.</p>

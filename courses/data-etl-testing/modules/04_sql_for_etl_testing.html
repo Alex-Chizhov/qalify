@@ -1,0 +1,278 @@
+<h1>Модуль 4: SQL для тестирования ETL — сверки и поиск аномалий</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Освоить боевые SQL-паттерны для тестирования ETL/ELT-пайплайнов (на примере PostgreSQL): сверку Source vs Target (<em>Reconciliation</em>), поиск дублей и «сирот», построчное сравнение через <code>EXCEPT</code> и <code>FULL OUTER JOIN</code>, а также проверки с оконными функциями (<code>ROW_NUMBER</code>, <code>LAG</code>, <code>LEAD</code>). Все эти запросы напрямую ложатся в автотесты на <code>PyTest</code>, <code>Soda</code> и <code>dbt</code>.</p>
+</blockquote>
+<hr>
+
+<h2>1. Золотой принцип SQL-тестирования: «запрос должен вернуть 0 строк»</h2>
+<p>В ручной работе мы часто пишем <code>SELECT * FROM target LIMIT 20</code> и смотрим глазами. Для автоматизации этот подход не работает. Автоматическая SQL-проверка строится по принципу <strong>поиска нарушений (exception query)</strong>: если всё хорошо, запрос возвращает <strong>0 строк</strong>. Любая возвращённая строка — это конкретный дефект данных, который сразу идёт в лог падения автотеста или в карантин.</p>
+
+<pre><code class="language-mermaid">flowchart LR
+    Q["SQL-запрос на поиск&lt;br/&gt;нарушений (0 строк = OK)"] --&gt; R{"COUNT(*) == 0?"}
+    R --&gt;|"Да"| PASS["Тест ПРОЙДЕН ✅&lt;br/&gt;Публикуем витрину"]
+    R --&gt;|"Нет (N строк)"| FAIL["Тест УПАЛ ❌&lt;br/&gt;Лог с примерами дефектов"]
+
+    classDef ok fill:#064e3b,stroke:#10b981,stroke-width:1.5px,color:#ecfdf5;
+    classDef err fill:#3f1219,stroke:#f43f5e,stroke-width:1.5px,color:#ffe4e6;
+    classDef n fill:#0f172a,stroke:#06b6d4,stroke-width:1.5px,color:#f8fafc;
+    class PASS ok;
+    class FAIL err;
+    class Q,R n;
+</code></pre>
+
+<hr>
+
+<h2>2. Reconciliation: сверка количества строк и контрольных сумм</h2>
+<p>Первый обязательный тест после любой загрузки — сравнить агрегаты между источником (или предыдущим слоем) и целевой таблицей за один и тот же период (<code>dt</code>).</p>
+
+<pre><code class="language-sql">-- Сверка Source (raw.orders) vs Target (silver.fact_orders) за день
+WITH src AS (
+    SELECT
+        COUNT(*)                         AS row_cnt,
+        COUNT(DISTINCT order_id)         AS uniq_orders,
+        ROUND(SUM(total_amount), 2)      AS sum_amount,
+        COUNT(*) FILTER (WHERE status = 'paid') AS paid_cnt
+    FROM raw.orders
+    WHERE created_at &gt;= DATE '2026-05-10'
+      AND created_at &lt;  DATE '2026-05-11'
+      AND is_deleted = FALSE
+),
+tgt AS (
+    SELECT
+        COUNT(*)                         AS row_cnt,
+        COUNT(DISTINCT order_id)         AS uniq_orders,
+        ROUND(SUM(total_amount), 2)      AS sum_amount,
+        COUNT(*) FILTER (WHERE status = 'paid') AS paid_cnt
+    FROM silver.fact_orders
+    WHERE order_date = DATE '2026-05-10'
+)
+SELECT
+    src.row_cnt     AS src_rows,     tgt.row_cnt     AS tgt_rows,
+    src.uniq_orders AS src_uniq,     tgt.uniq_orders AS tgt_uniq,
+    src.sum_amount  AS src_sum,      tgt.sum_amount  AS tgt_sum,
+    src.paid_cnt    AS src_paid,     tgt.paid_cnt    AS tgt_paid
+FROM src
+CROSS JOIN tgt
+WHERE src.row_cnt     &lt;&gt; tgt.row_cnt
+   OR src.uniq_orders &lt;&gt; tgt.uniq_orders
+   OR ABS(COALESCE(src.sum_amount, 0) - COALESCE(tgt.sum_amount, 0)) &gt; 0.01
+   OR src.paid_cnt    &lt;&gt; tgt.paid_cnt;
+</code></pre>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>💡 Нюанс с float и округлением:</strong> Никогда не сравнивайте суммы типа <code>DOUBLE PRECISION</code> / <code>FLOAT</code> через строгое <code>=</code>. Из-за погрешности двоичной арифметики <code>0.1 + 0.2 ≠ 0.3</code>. Используйте <code>NUMERIC/DECIMAL</code> либо допуск <code>ABS(src_sum - tgt_sum) &gt; 0.01</code>.
+</div>
+
+<hr>
+
+<h2>3. Построчная сверка: <code>EXCEPT</code> vs <code>FULL OUTER JOIN</code></h2>
+<p>Агрегаты могут случайно совпасть (например, один заказ потерялся на +1000 руб., другой задвоился на +1000 руб. — сумма сойдётся, а данные кривые!). Для глубокой сверки используют построчное сравнение.</p>
+
+<h3>Вариант А: симметричная разность через <code>EXCEPT</code></h3>
+<p>Внимание: в PostgreSQL <code>EXCEPT</code> автоматически удаляет дубли (как <code>DISTINCT</code>). Чтобы ловить ещё и дубли, используйте <code>EXCEPT ALL</code>!</p>
+
+<pre><code class="language-sql">-- Строки, которые есть в Source, но отсутствуют или отличаются в Target
+(
+    SELECT order_id, user_id, total_amount, status, currency
+    FROM raw.orders
+    WHERE created_at::date = DATE '2026-05-10'
+    EXCEPT ALL
+    SELECT order_id, user_id, total_amount, status, currency
+    FROM silver.fact_orders
+    WHERE order_date = DATE '2026-05-10'
+)
+UNION ALL
+-- И наоборот: лишние/изменённые строки в Target
+(
+    SELECT order_id, user_id, total_amount, status, currency
+    FROM silver.fact_orders
+    WHERE order_date = DATE '2026-05-10'
+    EXCEPT ALL
+    SELECT order_id, user_id, total_amount, status, currency
+    FROM raw.orders
+    WHERE created_at::date = DATE '2026-05-10'
+);
+</code></pre>
+
+<h3>Вариант Б: точная диагностика расхождений через <code>FULL OUTER JOIN</code></h3>
+<p><code>FULL OUTER JOIN</code> удобнее для отчётов автотестов, потому что сразу подписывает <em>тип ошибки</em>: строка пропала, лишняя или отличается в конкретной колонке (с учётом <code>NULL</code> через <code>IS DISTINCT FROM</code>!).</p>
+
+<pre><code class="language-sql">SELECT
+    COALESCE(s.order_id, t.order_id) AS order_id,
+    CASE
+        WHEN s.order_id IS NULL THEN 'EXTRA_IN_TARGET'
+        WHEN t.order_id IS NULL THEN 'MISSING_IN_TARGET'
+        WHEN s.total_amount IS DISTINCT FROM t.total_amount THEN 'AMOUNT_MISMATCH'
+        WHEN s.status IS DISTINCT FROM t.status THEN 'STATUS_MISMATCH'
+    END AS diff_type,
+    s.total_amount AS src_amount,
+    t.total_amount AS tgt_amount,
+    s.status       AS src_status,
+    t.status       AS tgt_status
+FROM raw.orders s
+FULL OUTER JOIN silver.fact_orders t
+    ON s.order_id = t.order_id
+WHERE s.order_id IS NULL
+   OR t.order_id IS NULL
+   OR s.total_amount IS DISTINCT FROM t.total_amount
+   OR s.status IS DISTINCT FROM t.status;
+</code></pre>
+
+<p><strong>Запомните оператор <code>IS DISTINCT FROM</code></strong> (в PostgreSQL): обычное сравнение <code>NULL &lt;&gt; 100</code> возвращает <code>UNKNOWN</code> (не попадает в <code>WHERE</code>!), и вы тихо пропускаете баг. <code>NULL IS DISTINCT FROM 100</code> честно возвращает <code>TRUE</code>, а <code>NULL IS DISTINCT FROM NULL</code> возвращает <code>FALSE</code>.</p>
+
+<hr>
+
+<h2>4. Дубликаты, «сироты» (Orphan Records) и битые значения</h2>
+
+<pre><code class="language-sql">-- 1. Поиск дублей по составному зерну (order_id, item_id)
+SELECT order_id, item_id, COUNT(*) AS cnt
+FROM silver.fact_order_items
+GROUP BY order_id, item_id
+HAVING COUNT(*) &gt; 1;
+
+-- 2. Поиск «сирот» (ссылочная целостность): заказы с несуществующим user_sk
+SELECT f.order_id, f.user_sk
+FROM silver.fact_orders f
+LEFT JOIN silver.dim_users d
+    ON f.user_sk = d.user_sk
+WHERE d.user_sk IS NULL;
+
+-- 3. Скрытые пустые строки, пробелы и невалидный формат email
+SELECT user_id, email
+FROM silver.dim_users
+WHERE email IS NOT NULL
+  AND (
+      TRIM(email) = ''
+      OR email &lt;&gt; TRIM(email)
+      OR email !~ '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+  );
+</code></pre>
+
+<hr>
+
+<h2>5. Оконные функции для продвинутых проверок</h2>
+<p>Оконные функции незаменимы для проверки временных рядов, накопительных итогов, дубликатов версий и разрывов в датах:</p>
+
+<pre><code class="language-sql">-- 1. Проверка, что у каждого клиента в SCD Type 2 нет «дыр» и пересечений дат
+WITH ordered_versions AS (
+    SELECT
+        user_id,
+        valid_from,
+        valid_to,
+        LEAD(valid_from) OVER (PARTITION BY user_id ORDER BY valid_from) AS next_valid_from
+    FROM silver.dim_users
+)
+SELECT *
+FROM ordered_versions
+WHERE valid_to &lt; valid_from                                -- обратный интервал
+   OR (next_valid_from IS NOT NULL AND valid_to &lt;&gt; next_valid_from); -- разрыв или нахлёст
+
+-- 2. Поиск аномальных скачков выручки (&gt; 40% день к дню)
+WITH daily AS (
+    SELECT
+        dt,
+        SUM(net_revenue) AS revenue,
+        LAG(SUM(net_revenue)) OVER (ORDER BY dt) AS prev_revenue
+    FROM gold.dm_daily_revenue
+    GROUP BY dt
+)
+SELECT
+    dt,
+    revenue,
+    prev_revenue,
+    ROUND(100.0 * (revenue - prev_revenue) / NULLIF(prev_revenue, 0), 2) AS pct_change
+FROM daily
+WHERE prev_revenue IS NOT NULL
+  AND ABS(revenue - prev_revenue) / NULLIF(prev_revenue, 0) &gt; 0.40;
+</code></pre>
+
+<hr>
+
+<h2>✍️ Практическое задание: найдите ошибку в сверке</h2>
+<blockquote>
+<p><strong>Задание:</strong> QA-инженер написал автотест, который проверяет, что скидка в витрине <code>silver.fact_orders</code> совпадает со скидкой в источнике <code>raw.orders</code>:</p>
+<pre><code class="language-sql">SELECT s.order_id, s.discount, t.discount
+FROM raw.orders s
+JOIN silver.fact_orders t ON s.order_id = t.order_id
+WHERE s.discount &lt;&gt; t.discount;
+</code></pre>
+<p>Тест стабильно зелёный (0 строк), но аналитики жалуются: у 12% заказов скидка пропала (превратилась в <code>NULL</code>), и ещё 50 заказов вообще не доехали до <code>silver.fact_orders</code>. <strong>Назовите минимум 3 ошибки в этом запросе и перепишите его правильно.</strong></p>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение</div>
+      <div class="self-check-prompt">Нажмите, чтобы увидеть разбор и исправленный SQL</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонное решение">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>3 ошибки и правильный запрос:</span>
+      </div>
+      <div class="answer-content">
+        <ol>
+          <li><strong><code>INNER JOIN</code></strong> скрывает все 50 потерянных заказов (и любые лишние в Target) — нужен <code>FULL OUTER JOIN</code>.</li>
+          <li><strong><code>s.discount &lt;&gt; t.discount</code></strong> игнорирует <code>NULL</code>: сравнение <code>100 &lt;&gt; NULL</code> даёт <code>UNKNOWN</code>, поэтому пропавшие скидки не видны! Нужен <code>IS DISTINCT FROM</code>.</li>
+          <li>Нет явного фильтра по окну дат (если сравниваются партиции) и нет проверки дубликатов <code>order_id</code> (при дубле в Source/Target <code>JOIN</code> может исказить результат).</li>
+        </ol>
+<pre><code class="language-sql">SELECT
+    COALESCE(s.order_id, t.order_id) AS order_id,
+    CASE
+        WHEN t.order_id IS NULL THEN 'MISSING_IN_TARGET'
+        WHEN s.order_id IS NULL THEN 'EXTRA_IN_TARGET'
+        ELSE 'DISCOUNT_MISMATCH'
+    END AS issue,
+    s.discount AS src_discount,
+    t.discount AS tgt_discount
+FROM raw.orders s
+FULL OUTER JOIN silver.fact_orders t
+    ON s.order_id = t.order_id
+WHERE t.order_id IS NULL
+   OR s.order_id IS NULL
+   OR s.discount IS DISTINCT FROM t.discount;
+</code></pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Чем <code>EXCEPT</code> отличается от <code>EXCEPT ALL</code> при тестировании ETL?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p><code>EXCEPT</code> работает как множество (с неявным <code>DISTINCT</code>): если в <code>target</code> одна и та же строка записалась 3 раза, а в <code>source</code> она 1 раз, <code>EXCEPT</code> вернёт 0 строк и пропустит дубликат. <code>EXCEPT ALL</code> учитывает кратность каждой строки и гарантированно поймает дубли.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/05_transformations_and_scd">Модулю 5: Тестирование трансформаций, бизнес-правил и SCD</a>, где разберём самые коварные ловушки очистки данных, таймзон и исторических измерений SCD Type 1/2/3.</p>

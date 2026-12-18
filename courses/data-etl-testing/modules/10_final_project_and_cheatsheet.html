@@ -1,0 +1,238 @@
+<h1>Модуль 10: Финальный сквозной проект и Экспресс-шпаргалка</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Свести воедино все навыки курса на одном реальном <strong>e-commerce кейсе</strong> — спроектировать и автоматизировать тестирование полного ETL-пайплайна (<code>Extract → Transform → Audit → Publish</code>) с <code>Pydantic</code>, <code>Pandera</code>, <code>PyTest</code> + <code>testcontainers</code>, тестом идемпотентности и SQL-сверками. В конце — компактная <strong>экспресс-шпаргалка</strong> на каждый день.</p>
+</blockquote>
+<hr>
+
+<h2>1. Постановка задачи: финальный сквозной проект</h2>
+<p>Вы выступаете QA Automation / Data Engineer в интернет-магазине. Ежедневно в 04:00 UTC запускается ETL-пайплайн расчёта витрины чистой выручки <code>gold.dm_daily_revenue</code>:</p>
+<ul>
+<li><strong>Вход (Extract):</strong> сырой JSON-поток заказов <code>raw_orders</code> (<code>order_id</code>, <code>user_id</code>, <code>region_code</code>, <code>currency</code>, <code>gross_amount</code>, <code>discount_amount</code>, <code>refund_amount</code>, <code>status</code>, <code>event_ts</code>).</li>
+<li><strong>Бизнес-правила (Transform):</strong>
+  <ol>
+    <li>Отбирать только заказы в статусах <code>paid</code>, <code>shipped</code>, <code>delivered</code>, <code>refunded</code> (исключить <code>created</code> и <code>cancelled</code>).</li>
+    <li>Дедуплицировать по <code>order_id</code> (оставлять последнюю запись по <code>event_ts</code>).</li>
+    <li><code>NULL</code> в <code>discount_amount</code> и <code>refund_amount</code> трактовать как <code>0.0</code>.</li>
+    <li>Считать <code>net_amount = gross_amount - discount_amount - refund_amount</code>.</li>
+    <li>Приводить <code>event_ts</code> к UTC и брать <code>order_date = event_ts::date</code>.</li>
+  </ol>
+</li>
+<li><strong>Выход (Publish):</strong> агрегированная витрина <code>gold.dm_daily_revenue</code> с зерном <code>(dt, region_code, currency)</code>, колонками <code>orders_cnt</code>, <code>gross_revenue</code>, <code>net_revenue</code>.</li>
+</ul>
+
+<pre><code class="language-mermaid">flowchart LR
+    RAW["Сырые заказы&lt;br/&gt;(JSON / API)"] --&gt;|"1. Pydantic + DLQ"| TRN["Трансформация&lt;br/&gt;(Pandera + правила)"]
+    TRN --&gt;|"2. PyTest unit"| STG["staging.orders&lt;br/&gt;(в транзакции)"]
+    STG --&gt;|"3. Soda / GX Gate"| PUB["gold.dm_daily_revenue&lt;br/&gt;(DELETE + INSERT)"]
+    PUB --&gt;|"4. SQL-сверка"| OK["Дашборд BI ✅"]
+
+    classDef ok fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5;
+    classDef mid fill:#1e1b4b,stroke:#6366f1,stroke-width:1.5px,color:#eef2ff;
+    class OK ok;
+    class RAW,TRN,STG,PUB mid;
+</code></pre>
+
+<hr>
+
+<h2>2. Ваша задача (попробуйте решить до открытия эталона!)</h2>
+<ol>
+<li>Составьте <strong>минимальный набор Golden Dataset</strong> (4–6 строк), который проверит все бизнес-правила и edge cases (дубль, отменённый заказ, <code>NULL</code>, возврат, переход суток UTC).</li>
+<li>Реализуйте проверку <code>Pandera</code> + функцию <code>transform_and_aggregate(raw_df)</code>.</li>
+<li>Напишите интеграционный <code>pytest</code>-тест на <code>testcontainers</code>, который проверяет: (а) точность расчёта витрины, (б) <strong>идемпотентность</strong> при двойном запуске.</li>
+<li>Напишите SQL-запрос <strong>сквозной сверки (Reconciliation)</strong> между <code>silver.fact_orders</code> и <code>gold.dm_daily_revenue</code>.</li>
+</ol>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🏆 Эталонное решение сквозного проекта</div>
+      <div class="self-check-prompt">Нажмите, чтобы открыть полный код и SQL-сверку</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонное решение">
+      <span class="toggle-text">Показать решение</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>1. Трансформация со встроенной Pandera-схемой</span>
+      </div>
+      <div class="answer-content">
+<pre><code class="language-python">import pandas as pd
+import pandera.pandas as pa
+from pandera.typing import DataFrame, Series
+
+REVENUE_STATUSES = {"paid", "shipped", "delivered", "refunded"}
+
+
+class DailyRevenueSchema(pa.DataFrameModel):
+    dt: Series[object] = pa.Field(nullable=False)
+    region_code: Series[str] = pa.Field(nullable=False)
+    currency: Series[str] = pa.Field(isin=["RUB", "USD", "EUR", "KZT"])
+    orders_cnt: Series[int] = pa.Field(gt=0)
+    gross_revenue: Series[float] = pa.Field(ge=0)
+    net_revenue: Series[float] = pa.Field(ge=0)
+
+    @pa.dataframe_check
+    def net_le_gross(cls, df: pd.DataFrame) -&gt; Series[bool]:
+        return df["net_revenue"] &lt;= df["gross_revenue"] + 0.01
+
+    class Config:
+        strict = True
+        unique = ["dt", "region_code", "currency"]
+
+
+@pa.check_output(DailyRevenueSchema, lazy=True)
+def build_daily_revenue(raw_df: pd.DataFrame) -&gt; DataFrame[DailyRevenueSchema]:
+    df = raw_df.copy()
+    df["event_ts"] = pd.to_datetime(df["event_ts"], utc=True)
+
+    # 1. Фильтр статусов и дедупликация по последнему event_ts
+    df = df[df["status"].isin(REVENUE_STATUSES)]
+    df = df.sort_values("event_ts").drop_duplicates(subset=["order_id"], keep="last")
+
+    # 2. Обработка NULL и расчёт net_amount
+    df["discount_amount"] = df["discount_amount"].fillna(0.0)
+    df["refund_amount"] = df["refund_amount"].fillna(0.0)
+    df["net_amount"] = (
+        df["gross_amount"] - df["discount_amount"] - df["refund_amount"]
+    ).round(2)
+    df["dt"] = df["event_ts"].dt.date
+
+    # 3. Агрегация до зерна витрины
+    mart = (
+        df.groupby(["dt", "region_code", "currency"], as_index=False)
+          .agg(
+              orders_cnt=("order_id", "nunique"),
+              gross_revenue=("gross_amount", "sum"),
+              net_revenue=("net_amount", "sum"),
+          )
+    )
+    mart["gross_revenue"] = mart["gross_revenue"].round(2)
+    mart["net_revenue"] = mart["net_revenue"].round(2)
+    return mart
+</code></pre>
+
+        <p><strong>2. Сквозной <code>pytest</code>-тест с Golden Dataset и проверкой идемпотентности:</strong></p>
+<pre><code class="language-python">from sqlalchemy import text
+import pandas as pd
+from pandas.testing import assert_frame_equal
+
+
+def publish_partition_idempotent(engine, mart_df: pd.DataFrame, target_date: str):
+    with engine.begin() as conn:  # атомарная транзакция!
+        conn.execute(
+            text("DELETE FROM gold.dm_daily_revenue WHERE dt = :dt"),
+            {"dt": target_date},
+        )
+        mart_df.to_sql("dm_daily_revenue", conn, schema="gold", if_exists="append", index=False)
+
+
+def test_e2e_daily_revenue_and_idempotency(pg_engine):
+    raw_df = pd.DataFrame([
+        # ранняя версия заказа ORD-1 (должна быть перезатёрта)
+        {"order_id": "ORD-1", "region_code": "MSK", "currency": "RUB",
+         "gross_amount": 1000.0, "discount_amount": 0.0, "refund_amount": 0.0,
+         "status": "paid", "event_ts": "2026-05-10T10:00:00Z"},
+        # актуальная версия ORD-1 с частичным возвратом и NULL в скидке
+        {"order_id": "ORD-1", "region_code": "MSK", "currency": "RUB",
+         "gross_amount": 1000.0, "discount_amount": None, "refund_amount": 200.0,
+         "status": "refunded", "event_ts": "2026-05-10T14:00:00Z"},
+        # отменённый заказ — должен быть исключён
+        {"order_id": "ORD-2", "region_code": "MSK", "currency": "RUB",
+         "gross_amount": 5000.0, "discount_amount": 0.0, "refund_amount": 0.0,
+         "status": "cancelled", "event_ts": "2026-05-10T11:00:00Z"},
+        # пограничное время: 23:30 UTC (всё ещё 10 мая в UTC, НЕ 11 мая!)
+        {"order_id": "ORD-3", "region_code": "MSK", "currency": "RUB",
+         "gross_amount": 500.0, "discount_amount": 50.0, "refund_amount": None,
+         "status": "delivered", "event_ts": "2026-05-10T23:30:00Z"},
+    ])
+
+    mart = build_daily_revenue(raw_df)
+    target_dt = "2026-05-10"
+
+    # Двойной запуск (идемпотентность)
+    publish_partition_idempotent(pg_engine, mart, target_dt)
+    snap_1 = pd.read_sql("SELECT * FROM gold.dm_daily_revenue", pg_engine)
+
+    publish_partition_idempotent(pg_engine, mart, target_dt)
+    snap_2 = pd.read_sql("SELECT * FROM gold.dm_daily_revenue", pg_engine)
+
+    assert_frame_equal(snap_1, snap_2)
+    assert len(snap_1) == 1
+    assert int(snap_1.loc[0, "orders_cnt"]) == 2
+    assert float(snap_1.loc[0, "gross_revenue"]) == 1500.0
+    assert float(snap_1.loc[0, "net_revenue"]) == 1250.0  # 800 + 450
+</code></pre>
+
+        <p><strong>3. SQL-сверка <code>silver.fact_orders</code> vs <code>gold.dm_daily_revenue</code> (0 строк = OK):</strong></p>
+<pre><code class="language-sql">WITH s AS (
+    SELECT order_date AS dt, region_code, currency,
+           COUNT(DISTINCT order_id) AS orders_cnt,
+           ROUND(SUM(gross_amount), 2) AS gross_revenue,
+           ROUND(SUM(net_amount), 2)   AS net_revenue
+    FROM silver.fact_orders
+    WHERE order_date = DATE '2026-05-10'
+    GROUP BY 1, 2, 3
+),
+g AS (
+    SELECT dt, region_code, currency, orders_cnt, gross_revenue, net_revenue
+    FROM gold.dm_daily_revenue
+    WHERE dt = DATE '2026-05-10'
+)
+SELECT COALESCE(s.dt, g.dt) AS dt,
+       COALESCE(s.region_code, g.region_code) AS region_code,
+       s.net_revenue AS silver_net, g.net_revenue AS gold_net
+FROM s
+FULL OUTER JOIN g
+    ON s.dt = g.dt AND s.region_code = g.region_code AND s.currency = g.currency
+WHERE s.dt IS NULL OR g.dt IS NULL
+   OR s.orders_cnt &lt;&gt; g.orders_cnt
+   OR ABS(COALESCE(s.net_revenue, 0) - COALESCE(g.net_revenue, 0)) &gt; 0.01;
+</code></pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+
+<h2>⚡ Экспресс-шпаргалка по тестированию и автоматизации ETL</h2>
+
+<h3>1. Какую библиотеку выбрать?</h3>
+<table>
+<thead>
+<tr><th align="left">Задача</th><th align="left">Инструмент</th></tr>
+</thead>
+<tbody>
+<tr><td align="left">Валидация JSON / API / Kafka-событий на Extract</td><td align="left"><code>Pydantic v2</code> / <code>jsonschema</code></td></tr>
+<tr><td align="left">Схемы и инварианты внутри Transform (Pandas / Polars / Spark)</td><td align="left"><code>Pandera</code></td></tr>
+<tr><td align="left">Quality Gate с HTML-отчётами (Data Docs)</td><td align="left"><code>Great Expectations (GX 1.x)</code></td></tr>
+<tr><td align="left">Лёгкие YAML-проверки таблиц БД (свежесть, аномалии, SQL)</td><td align="left"><code>Soda Core</code></td></tr>
+<tr><td align="left">Unit / E2E / тест идемпотентности на реальном PostgreSQL</td><td align="left"><code>pytest</code> + <code>testcontainers</code> + <code>Faker</code></td></tr>
+<tr><td align="left">Сравнение DataFrames (Pandas / PySpark)</td><td align="left"><code>assert_frame_equal</code> / <code>chispa</code></td></tr>
+<tr><td align="left">Мгновенные SQL-сверки Parquet / CSV без поднятия БД</td><td align="left"><code>DuckDB</code></td></tr>
+<tr><td align="left">Тестирование SQL-моделей ELT в DWH</td><td align="left"><code>dbt build</code> + <code>dbt-utils</code> + <code>dbt-expectations</code> + <code>Elementary</code></td></tr>
+<tr><td align="left">Линтинг SQL в CI</td><td align="left"><code>SQLFluff</code></td></tr>
+</tbody>
+</table>
+
+<h3>2. Быстрый чек-лист перед запуском нового ETL в продакшен</h3>
+<ul>
+<li>✅ Зафиксировано <strong>зерно таблицы (grain)</strong> и настроен тест уникальности.</li>
+<li>✅ Есть <strong>Data Contract</strong> (схема, обязательные поля, форматы, эволюция схемы).</li>
+<li>✅ Встроен <strong>Write-Audit-Publish (WAP)</strong>: данные проходят Quality Gate <em>до</em> публикации в прод-витрину.</li>
+<li>✅ Настроен <strong>Quarantine / DLQ</strong> и порог <strong>Circuit Breaker</strong>.</li>
+<li>✅ Проверена <strong>идемпотентность</strong>: двойной запуск за <code>execution_date</code> не плодит дубли.</li>
+<li>✅ Код не зависит от <code>CURRENT_DATE</code> / <code>NOW()</code> — работает детерминированный <strong>Backfill</strong>.</li>
+<li>✅ Учтены <code>NULL</code> (<code>IS DISTINCT FROM</code>), таймзоны (UTC), допуски float (<code>&lt;= 0.01</code>) и <code>Late Arriving Data</code>.</li>
+<li>✅ Для SCD Type 2 проверены: ровно 1 <code>is_current=TRUE</code>, отсутствие дыр/нахлёстов и пустых версий.</li>
+<li>✅ Настроено разделение <code>ERROR</code> (блокировка) vs <code>WARN</code> (уведомление в Slack/Telegram).</li>
+<li>✅ В CI запускаются <code>ruff</code>, <code>sqlfluff</code>, <code>pytest tests/unit</code>, <code>pytest tests/integration</code> и <code>dbt build</code>.</li>
+</ul>
+
+<div class="tip-card" style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>🎉 Поздравляем с завершением курса!</strong> Теперь у вас есть системный инженерный фундамент и готовые шаблоны кода, чтобы строить надёжные, самопроверяющиеся ETL/ELT-пайплайны. Возвращайтесь в <a href="#/courses">каталог курсов</a> или сохраните эту страницу как рабочую шпаргалку!
+</div>

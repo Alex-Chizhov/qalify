@@ -1,0 +1,265 @@
+<h1>Модуль 9: dbt-тесты, Quality Gates в Airflow/Prefect и CI/CD</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Научиться встраивать автоматические проверки качества данных в современный ELT-стек: декларативные и кастомные тесты в <strong><code>dbt</code></strong> (<code>dbt-utils</code>, <code>dbt-expectations</code>, обзор <code>Elementary</code>), <strong>Quality Gates в Apache Airflow и Prefect</strong>, а также полноценный <strong>CI/CD-конвейер</strong> (<code>SQLFluff</code>, <code>pytest</code>, <code>dbt build</code>, Slim CI и алертинг).</p>
+</blockquote>
+<hr>
+
+<h2>1. Тестирование в <code>dbt</code> (Data Build Tool)</h2>
+<p>Если ваши трансформации живут внутри DWH на SQL (ELT-подход), <strong><code>dbt</code></strong> превращает тестирование в часть кода. Причём команда <strong><code>dbt build</code></strong> сначала строит модель, сразу запускает все её тесты и <strong>блокирует пересчёт зависимых витрин</strong>, если хотя бы один тест упал!</p>
+
+<h3>4 встроенных generic-теста + <code>dbt-utils</code> / <code>dbt-expectations</code> + freshness</h3>
+
+<pre><code class="language-yaml"># models/gold/schema.yml
+version: 2
+
+sources:
+  - name: raw_shop
+    schema: raw
+    tables:
+      - name: orders
+        loaded_at_field: _loaded_at
+        freshness:
+          warn_after: { count: 6, period: hour }
+          error_after: { count: 12, period: hour }
+
+models:
+  - name: dm_daily_revenue
+    description: "Дневная выручка по регионам и валютам"
+    tests:
+      # Уникальность составного зерна (пакет dbt-utils)
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [dt, region_code, currency]
+      # Сверка итоговой суммы с silver-слоем (пакет dbt-expectations)
+      - dbt_expectations.expect_table_row_count_to_be_between:
+          min_value: 1
+    columns:
+      - name: dt
+        tests:
+          - not_null
+      - name: currency
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["RUB", "USD", "EUR", "KZT"]
+              config:
+                severity: error
+      - name: region_code
+        tests:
+          - relationships:
+              to: ref('dim_regions')
+              field: region_code
+      - name: net_revenue
+        tests:
+          - not_null
+          - dbt_expectations.expect_column_values_to_be_between:
+              min_value: 0
+              config:
+                severity: warn   # предупреждение вместо падения DAG
+                warn_if: "&gt;0"
+                error_if: "&gt;50"
+</code></pre>
+
+<h3>Кастомный Singular-тест (любое бизнес-правило на SQL)</h3>
+<p>Создайте файл в папке <code>tests/assert_revenue_formula.sql</code> — правило такое же, как в Модуле 4: <strong>0 строк = тест прошёл</strong>.</p>
+
+<pre><code class="language-sql">-- tests/assert_revenue_formula.sql
+SELECT dt, region_code, currency, gross_revenue, refunds, net_revenue
+FROM {{ ref('dm_daily_revenue') }}
+WHERE ABS(net_revenue - (gross_revenue - refunds)) &gt; 0.01
+</code></pre>
+
+<div class="tip-card" style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid #10b981; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>📊 Observability с <code>Elementary</code>:</strong> Пакет <code>elementary-data</code> подключается к <code>dbt</code> за 5 минут, сохраняет историю всех прогонов тестов, автоматически ловит аномалии свежести и объёмов (<em>z-score</em>), строит красивый HTML-отчёт и шлёт алерты прямо в Slack/Telegram при падении.
+</div>
+
+<hr>
+
+<h2>2. Встраивание Quality Gates в Apache Airflow и Prefect</h2>
+<p>Главное архитектурное правило оркестрации: <strong>данные попадают в прод-витрину только после зелёного Quality Gate</strong>. Если проверка упала, downstream-задачи (публикация, выгрузка в BI, ML-скоринг) <strong>не запускаются</strong>.</p>
+
+<pre><code class="language-mermaid">flowchart LR
+    T1["1. check_source_freshness&lt;br/&gt;(Sensor / SQLCheck)"] --&gt; T2["2. extract_to_staging&lt;br/&gt;(Pydantic + Quarantine)"]
+    T2 --&gt; T3["3. transform_silver&lt;br/&gt;(Pandera)"]
+    T3 --&gt; T4["4. quality_gate&lt;br/&gt;(Soda / GX / dbt test)"]
+    T4 --&gt;|"Успех ✅"| T5["5. publish_gold_mart&lt;br/&gt;(Атомарная публикация)"]
+    T4 -.-&gt;|"Сбой ❌"| ALT["on_failure_callback&lt;br/&gt;Алерт в Telegram / Slack"]
+
+    classDef ok fill:#064e3b,stroke:#10b981,stroke-width:1.5px,color:#ecfdf5;
+    classDef gate fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#eef2ff;
+    classDef err fill:#3f1219,stroke:#f43f5e,stroke-width:1.5px,color:#ffe4e6;
+    class T5 ok;
+    class T4 gate;
+    class ALT err;
+</code></pre>
+
+<h3>Пример DAG в Apache Airflow (TaskFlow API)</h3>
+
+<pre><code class="language-python"># dags/orders_etl_dag.py
+from datetime import datetime, timedelta
+from airflow.decorators import dag, task
+from airflow.providers.common.sql.operators.sql import SQLCheckOperator
+
+
+def notify_telegram_on_failure(context):
+    ti = context["task_instance"]
+    msg = (
+        f"🚨 ETL Quality Gate FAILED!\n"
+        f"DAG: {ti.dag_id} | Task: {ti.task_id}\n"
+        f"Date: {context['ds']}\n"
+        f"Log: {ti.log_url}"
+    )
+    # Отправка сообщения через Telegram Bot API / webhook
+    send_telegram_alert(msg)
+
+
+@dag(
+    dag_id="orders_etl_with_dq",
+    start_date=datetime(2026, 5, 1),
+    schedule="0 4 * * *",
+    catchup=False,
+    default_args={
+        "retries": 2,
+        "retry_delay": timedelta(minutes=5),
+        "on_failure_callback": notify_telegram_on_failure,
+    },
+    tags=["etl", "data-quality"],
+)
+def orders_etl_pipeline():
+    check_source = SQLCheckOperator(
+        task_id="check_source_not_empty",
+        conn_id="dwh_postgres",
+        sql="""
+            SELECT COUNT(*) &gt; 0
+            FROM raw.orders
+            WHERE created_at &gt;= '{{ ds }}'::date
+              AND created_at &lt;  '{{ next_ds }}'::date
+        """,
+    )
+
+    @task
+    def extract_and_transform(ds: str):
+        # Внутри: Pydantic (Extract + Quarantine) + Pandera (Transform)
+        run_orders_staging_job(target_date=ds)
+
+    @task
+    def run_dq_audit(ds: str):
+        # Внутри: Soda Core / Great Expectations поверх staging
+        run_soda_gate(target_date=ds)
+
+    @task
+    def publish_to_gold(ds: str):
+        # Атомарный DELETE + INSERT в транзакции за ds
+        publish_gold_mart(target_date=ds)
+
+    stg = extract_and_transform("{{ ds }}")
+    audit = run_dq_audit("{{ ds }}")
+    check_source &gt;&gt; stg &gt;&gt; audit &gt;&gt; publish_to_gold("{{ ds }}")
+
+
+orders_etl_pipeline()
+</code></pre>
+
+<p><strong>В Prefect</strong> та же идея выражается через <code>@task</code> / <code>@flow</code> с автоматическим сохранением <em>Artifacts</em> (таблиц и markdown-отчётов о качестве данных прямо в UI) и хуком <code>on_failure</code>:</p>
+
+<pre><code class="language-python">from prefect import flow, task
+
+@task(retries=2, retry_delay_seconds=300)
+def audit_staging(target_date: str):
+    run_gx_quality_gate_for_date(target_date)  # исключение остановит flow!
+
+@flow(name="orders-etl-flow")
+def orders_flow(target_date: str):
+    extract_and_transform(target_date)
+    audit_staging(target_date)       # Circuit Breaker
+    publish_to_gold(target_date)     # запустится только при успехе audit
+</code></pre>
+
+<hr>
+
+<h2>3. CI/CD для ETL-проекта (GitHub Actions)</h2>
+<p>Полный автоматизированный конвейер проверки на каждый Pull Request: линтинг стиля SQL, быстрые unit-тесты, интеграционные тесты с PostgreSQL (<code>testcontainers</code>) и <code>dbt build</code> в тестовой схеме (<strong>Slim CI</strong> пересобирает только изменённые модели и их потомков: <code>--select state:modified+</code>):</p>
+
+<pre><code class="language-yaml"># .github/workflows/etl_ci.yml
+name: ETL Quality CI
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Установка зависимостей
+        run: pip install -r requirements-dev.txt
+
+      - name: Линтинг Python (ruff) и SQL (sqlfluff)
+        run: |
+          ruff check src tests
+          sqlfluff lint models --dialect postgres
+
+      - name: Unit-тесты трансформаций и контрактов
+        run: pytest tests/unit -v
+
+      - name: Интеграционные тесты + тест идемпотентности (testcontainers)
+        run: pytest tests/integration -v
+
+      - name: dbt build на изолированной PR-схеме
+        env:
+          DBT_SCHEMA: "ci_pr_${{ github.event.pull_request.number }}"
+        run: |
+          dbt deps
+          dbt build --target ci --select state:modified+ --defer --state ./prod-manifest
+</code></pre>
+
+<hr>
+
+<h2>✍️ Практическое задание: настройте правильный <code>severity</code> в dbt</h2>
+<blockquote>
+<p><strong>Задание:</strong> Вы добавляете 4 теста в <code>schema.yml</code> для критичной финансовой витрины <code>dm_daily_revenue</code>. Для каждого выберите <code>severity: error</code> или <code>severity: warn</code> и обоснуйте:</p>
+<ol>
+  <li><code>unique_combination_of_columns: [dt, region_code, currency]</code></li>
+  <li><code>not_null</code> на колонке <code>net_revenue</code></li>
+  <li><code>accepted_values</code> на необязательной маркетинговой метке <code>promo_channel</code></li>
+  <li><code>expect_column_mean_to_be_between</code> (средний чек ±25% от прошлого месяца)</li>
+</ol>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение</div>
+      <div class="self-check-prompt">Нажмите, чтобы проверить приоритеты тестов</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонное решение">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор severity для dbt:</span>
+      </div>
+      <div class="answer-content">
+        <ol>
+          <li><strong>Уникальность зерна → <code>error</code>:</strong> дубли гарантированно искажают сумму выручки и ломают дашборд.</li>
+          <li><strong><code>not_null</code> на <code>net_revenue</code> → <code>error</code>:</strong> главная финансовая метрика не может быть пустой.</li>
+          <li><strong><code>accepted_values</code> на <code>promo_channel</code> → <code>warn</code>:</strong> маркетинг регулярно заводит новые каналы; ронять из-за этого финансовую витрину нельзя — нужно уведомление аналитику.</li>
+          <li><strong>Средний чек ±25% → <code>warn</code>:</strong> во время Чёрной пятницы или крупной акции средний чек законно скачет; это повод проверить данные, а не блокировать ночную загрузку.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к финалу — <a href="#/course/data-etl-testing/10_final_project_and_cheatsheet">Модулю 10: Финальный сквозной проект и Экспресс-шпаргалка</a>!</p>

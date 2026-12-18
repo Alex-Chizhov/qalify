@@ -1,0 +1,247 @@
+<h1>Модуль 3: Качество данных (Data Quality) и контракты данных</h1>
+<blockquote>
+<p>🎯 <strong>Цель модуля</strong>: Научиться раскладывать размытое требование «данные должны быть качественными» на <strong>6 измеримых метрик Data Quality</strong>, освоить <strong>профилирование данных</strong> и <strong>Data Contracts</strong>, а также научиться проектировать тест-стратегию с приоритезацией рисков для автоматизации.</p>
+</blockquote>
+<hr>
+
+<h2>1. Шесть ключевых измерений качества данных (Data Quality Dimensions)</h2>
+<p>Каждое измерение легко перевести в конкретное <strong>автоматическое правило</strong> (assertion / expectation) внутри ETL-пайплайна:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Измерение (Dimension)</th>
+<th align="left">Что означает</th>
+<th align="left">Пример дефекта</th>
+<th align="left">Как автоматизировать</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>1. Полнота (Completeness)</strong></td>
+<td align="left">Все ожидаемые строки и обязательные поля на месте</td>
+<td align="left">Из 100 000 заказов догрузилось 82 000; <code>email</code> пуст у 40% клиентов</td>
+<td align="left">Сверка <code>COUNT(*)</code> Source vs Target; доля <code>NULL &lt; порога</code></td>
+</tr>
+<tr>
+<td align="left"><strong>2. Точность (Accuracy)</strong></td>
+<td align="left">Данные соответствуют реальности и формулам</td>
+<td align="left">Выручка считается без вычета возвратов или с ошибкой округления</td>
+<td align="left">Сверка контрольных сумм (<code>SUM</code>, <code>AVG</code>); PyTest unit-тесты формул</td>
+</tr>
+<tr>
+<td align="left"><strong>3. Согласованность (Consistency)</strong></td>
+<td align="left">Одни и те же факты совпадают между таблицами и слоями</td>
+<td align="left">Сумма заказов в <code>dm_daily_sales</code> ≠ сумме в <code>fact_orders</code></td>
+<td align="left">Cross-table reconciliation; <code>relationships</code> тесты в dbt/GX</td>
+</tr>
+<tr>
+<td align="left"><strong>4. Валидность (Validity)</strong></td>
+<td align="left">Значения соответствуют формату, типу и бизнес-домену</td>
+<td align="left">Статус <code>'payed'</code> вместо <code>'paid'</code>; цена <code>-500</code>; дата <code>'2099-13-45'</code></td>
+<td align="left">Pydantic, Pandera, <code>accepted_values</code>, regex, диапазоны</td>
+</tr>
+<tr>
+<td align="left"><strong>5. Уникальность (Uniqueness)</strong></td>
+<td align="left">Нет дубликатов сущностей относительно зерна таблицы</td>
+<td align="left">После повторного запуска DAG один заказ записался дважды</td>
+<td align="left"><code>unique</code> тесты на PK / составной ключ; тест идемпотентности</td>
+</tr>
+<tr>
+<td align="left"><strong>6. Своевременность (Timeliness / Freshness)</strong></td>
+<td align="left">Данные приезжают в пределах заданного SLA</td>
+<td align="left">Утренний отчёт в 09:00 всё ещё показывает позавчерашние цифры</td>
+<td align="left"><code>MAX(loaded_at)</code> &gt;= порога; <code>dbt source freshness</code>; SLA-алерты</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>2. Профилирование данных (Data Profiling)</h2>
+<p>Прежде чем писать жёсткие автопроверки, нужно изучить реальное распределение данных — это называется <strong>Data Profiling</strong>. Профилирование сразу вскрывает неожиданные аномалии: скрытые пробелы, смешанные форматы телефонов (<code>+7...</code>, <code>8...</code>, <code>7...</code>), «мусорные» значения вроде <code>-999</code> или <code>'N/A'</code> вместо <code>NULL</code>.</p>
+
+<pre><code class="language-sql">-- Базовый SQL-профиль таблицы заказов за 1 проход
+SELECT
+    COUNT(*)                                           AS total_rows,
+    COUNT(DISTINCT order_id)                           AS distinct_orders,
+    COUNT(*) FILTER (WHERE user_id IS NULL)            AS null_user_ids,
+    ROUND(100.0 * COUNT(*) FILTER (WHERE email IS NULL)
+          / NULLIF(COUNT(*), 0), 2)                    AS null_email_pct,
+    MIN(total_amount)                                  AS min_amount,
+    PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total_amount) AS median_amount,
+    MAX(total_amount)                                  AS max_amount,
+    MIN(created_at)                                    AS min_created_at,
+    MAX(created_at)                                    AS max_created_at,
+    COUNT(DISTINCT currency)                           AS distinct_currencies
+FROM raw.orders;
+</code></pre>
+
+<div class="tip-card" style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid #10b981; padding: 16px 20px; border-radius: 8px; margin: 20px 0;">
+  <strong>🚀 Автоматизация профилирования в Python:</strong> Для быстрого исследования CSV/Parquet/SQL-выгрузок перед написанием правил отлично подходят <code>ydata-profiling</code> (HTML-отчёт с гистограммами и корреляциями) и <code>Great Expectations Data Docs</code> (автоматическая генерация ожиданий по профилю таблицы).
+</div>
+
+<hr>
+
+<h2>3. Контракты данных (Data Contracts) и Schema Drift</h2>
+<p><strong>Schema Drift</strong> — ситуация, когда команда бэкенда без предупреждения переименовала поле <code>amount</code> в <code>total_sum</code>, сменила тип с <code>INT</code> на <code>STRING</code> (например, <code>"1 200.50"</code>) или добавила новый статус <code>'partially_refunded'</code>. Утром аналитический пайплайн падает — или, ещё хуже, тихо считает нули.</p>
+<p>Решение — <strong>Data Contract</strong> (машиночитаемое соглашение между продюсером и потребителем данных), которое хранится в Git и проверяется автоматически в CI и на входе в ETL.</p>
+
+<pre><code class="language-yaml"># contracts/orders_v1.yaml — пример контракта данных
+dataset: raw.orders
+version: 1.2.0
+owner: team-checkout@company.ru
+sla:
+  freshness_max_minutes: 60
+  daily_min_rows: 1000
+schema:
+  - name: order_id
+    type: string
+    nullable: false
+    unique: true
+    pattern: "^ORD-[0-9]{8}$"
+  - name: user_id
+    type: integer
+    nullable: false
+  - name: total_amount
+    type: decimal(12,2)
+    nullable: false
+    min: 0
+  - name: currency
+    type: string
+    nullable: false
+    allowed_values: ["RUB", "USD", "EUR", "KZT"]
+  - name: status
+    type: string
+    nullable: false
+    allowed_values: ["created", "paid", "shipped", "delivered", "cancelled", "refunded"]
+  - name: created_at
+    type: timestamp_utc
+    nullable: false
+evolution_policy: "Добавление nullable-колонок допустимо; удаление/смена типа требует новой мажорной версии v2."
+</code></pre>
+
+<pre><code class="language-mermaid">flowchart LR
+    DEV["Команда источника&lt;br/&gt;меняет схему / API"] --&gt;|"PR в Git"| CI["CI проверка контракта&lt;br/&gt;(Pydantic / ODCS)"]
+    CI --&gt;|"Breaking change!"| BLOCK["Блокировка мержа&lt;br/&gt;до согласования"]
+    CI --&gt;|"Совместимо"| PROD["Пайплайн Extract&lt;br/&gt;(рантайм-валидация)"]
+    PROD --&gt;|"OK"| DWH["Bronze → Silver → Gold"]
+
+    classDef bad fill:#3f1219,stroke:#f43f5e,stroke-width:1.5px,color:#ffe4e6;
+    classDef ok fill:#064e3b,stroke:#10b981,stroke-width:1.5px,color:#ecfdf5;
+    classDef neutral fill:#0f172a,stroke:#06b6d4,stroke-width:1.5px,color:#f8fafc;
+    class BLOCK bad;
+    class PROD,DWH ok;
+    class DEV,CI neutral;
+</code></pre>
+
+<hr>
+
+<h2>4. Уровни критичности проверок: FAIL vs WARN</h2>
+<p>Не каждая проблема должна «ронять» ночной пайплайн и будить дежурного. Продуманная автоматизация делит проверки на <strong>блокирующие (Error / Fail)</strong> и <strong>предупреждающие (Warning)</strong>:</p>
+
+<table>
+<thead>
+<tr>
+<th align="left">Уровень</th>
+<th align="left">Что происходит при срабатывании</th>
+<th align="left">Примеры проверок</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left"><strong>ERROR / FAIL (Circuit Breaker)</strong></td>
+<td align="left">Публикация в витрину блокируется (WAP), данные уходят в Quarantine, мгновенный алерт</td>
+<td align="left">Дубли PK, отрицательная выручка, потеря &gt; 1% строк относительно источника, сломанная схема, <code>NULL</code> в <code>order_id</code></td>
+</tr>
+<tr>
+<td align="left"><strong>WARN (Предупреждение)</strong></td>
+<td align="left">Пайплайн продолжает работу, но в Slack/Telegram улетает уведомление с деталями</td>
+<td align="left">Рост доли пустых <code>email</code> с 5% до 9%, небольшая аномалия среднего чека (±20%), задержка свежести на 15 мин</td>
+</tr>
+<tr>
+<td align="left"><strong>INFO (Метрика / Тренд)</strong></td>
+<td align="left">Значение сохраняется в таблицу метрик DQ для построения дашбордов качества</td>
+<td align="left">Количество строк за день, распределение валют, доля отменённых заказов</td>
+</tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2>✍️ Практическое задание: спроектируйте проверки Data Quality</h2>
+<blockquote>
+<p><strong>Задание:</strong> Вы автоматизируете контроль качества для витрины <code>dm_daily_payments</code> (одна строка = платежи за день по способу оплаты и валюте). Колонки: <code>dt</code>, <code>payment_method</code>, <code>currency</code>, <code>payments_cnt</code>, <code>gross_amount</code>, <code>refund_amount</code>, <code>net_amount</code>, <code>loaded_at</code>.</p>
+<p>Предложите минимум <strong>6 автоматических проверок</strong>, привяжите каждую к измерению Data Quality и укажите уровень критичности (<code>FAIL</code> или <code>WARN</code>).</p>
+</blockquote>
+
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">🎯 Эталонное решение</div>
+      <div class="self-check-prompt">Нажмите, чтобы сравнить ваш набор проверок</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть эталонное решение">
+      <span class="toggle-text">Показать эталон</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Эталонный набор правил Data Quality:</span>
+      </div>
+      <div class="answer-content">
+        <table>
+          <thead>
+            <tr><th align="left">Проверка</th><th align="left">Измерение DQ</th><th align="left">Уровень</th></tr>
+          </thead>
+          <tbody>
+            <tr><td align="left">Комбинация <code>(dt, payment_method, currency)</code> уникальна</td><td align="left">Uniqueness</td><td align="left"><strong>FAIL</strong></td></tr>
+            <tr><td align="left">За вчерашний день (<code>dt = CURRENT_DATE - 1</code>) есть записи для всех ключевых валют; нет <code>NULL</code> в обязательных полях</td><td align="left">Completeness</td><td align="left"><strong>FAIL</strong></td></tr>
+            <tr><td align="left"><code>net_amount = gross_amount - refund_amount</code> (с допуском 0.01 на округление)</td><td align="left">Accuracy</td><td align="left"><strong>FAIL</strong></td></tr>
+            <tr><td align="left"><code>SUM(gross_amount)</code> в витрине совпадает с <code>SUM(amount)</code> в <code>silver.fact_payments</code> за тот же день</td><td align="left">Consistency</td><td align="left"><strong>FAIL</strong></td></tr>
+            <tr><td align="left"><code>payment_method IN ('card','sbp','wallet')</code>, <code>currency</code> из справочника ISO, <code>payments_cnt &gt; 0</code>, <code>refund_amount &gt;= 0</code></td><td align="left">Validity</td><td align="left"><strong>FAIL</strong></td></tr>
+            <tr><td align="left"><code>MAX(loaded_at)</code> не старше 06:00 UTC текущего дня</td><td align="left">Timeliness</td><td align="left"><strong>WARN / FAIL</strong> (по SLA)</td></tr>
+            <tr><td align="left">Количество платежей отличается от скользящего среднего за 7 дней не более чем на ±30%</td><td align="left">Accuracy / Anomaly</td><td align="left"><strong>WARN</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<hr>
+<h2>❓ Вопросы для самопроверки</h2>
+<ol>
+<li>
+<p><strong>Почему проверка «<code>total_amount &gt;= 0</code>» иногда должна быть <code>WARN</code>, а проверка «уникальность <code>order_id</code>» почти всегда <code>FAIL</code>?</strong></p>
+<div class="self-check-card">
+  <div class="self-check-header" role="button" tabindex="0" aria-expanded="false">
+    <div class="self-check-header-left">
+      <div class="self-check-badge">💡 Самопроверка</div>
+      <div class="self-check-prompt">Посмотреть ответ и объяснение</div>
+    </div>
+    <button class="btn-self-check-toggle" type="button" aria-label="Раскрыть ответ">
+      <span class="toggle-text">Показать ответ</span>
+      <svg class="toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+  </div>
+  <div class="self-check-answer" style="display: none;">
+    <div class="self-check-answer-inner">
+      <div class="answer-badge">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+        <span>Разбор и правильный ответ:</span>
+      </div>
+      <div class="answer-content">
+        <p>Дубль первичного ключа <code>order_id</code> гарантированно ломает структуру таблицы, агрегации и последующие <code>JOIN</code>-ы — его нельзя пускать в витрину. А отрицательная сумма в заказе в некоторых доменах может быть легитимной (например, сторно или возврат, проведённый отдельной строкой) либо единичным багом источника, который лучше отправить в карантин или подсветить <code>WARN</code>, если доля аномалий мала и бизнес-требования допускают это.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</li>
+</ol>
+
+<hr>
+<p>➡️ <strong>Следующий шаг:</strong> Переходим к <a href="#/course/data-etl-testing/04_sql_for_etl_testing">Модулю 4: SQL для тестирования ETL: сверки и поиск аномалий</a>, где напишем боевые запросы Reconciliation, найдём потерянные строки, дубли и «сирот».</p>
