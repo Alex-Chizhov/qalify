@@ -31,6 +31,76 @@ document.addEventListener('DOMContentLoaded', async () => {
   const navBlog = document.getElementById('navBlog');
   const navCourses = document.getElementById('navCourses');
   const brandLogo = document.getElementById('brandLogo');
+  const themeToggleBtn = document.getElementById('themeToggle');
+
+  // -------------------------------------------------------------
+  // THEME SWITCHER (DARK DEFAULT / LIGHT)
+  // -------------------------------------------------------------
+  const THEME_STORAGE_KEY = 'qalify_theme';
+  let themeTransitionTimer = null;
+
+  function getActiveTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+  }
+
+  function updateThemeToggleUI(theme) {
+    if (!themeToggleBtn) return;
+    const isLight = theme === 'light';
+    themeToggleBtn.setAttribute('aria-pressed', String(isLight));
+    themeToggleBtn.setAttribute(
+      'aria-label',
+      isLight ? 'Переключить на тёмную тему' : 'Переключить на светлую тему'
+    );
+    themeToggleBtn.setAttribute(
+      'title',
+      isLight ? 'Включить ночную тему' : 'Включить дневную тему'
+    );
+  }
+
+  function applyTheme(theme, { persist = true, animate = false } = {}) {
+    const normalized = theme === 'light' ? 'light' : 'dark';
+
+    if (animate) {
+      document.documentElement.classList.add('theme-transitioning');
+      clearTimeout(themeTransitionTimer);
+      themeTransitionTimer = setTimeout(() => {
+        document.documentElement.classList.remove('theme-transitioning');
+      }, 360);
+    }
+
+    if (normalized === 'light') {
+      document.documentElement.setAttribute('data-theme', 'light');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+
+    updateThemeToggleUI(normalized);
+
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, normalized);
+      } catch (e) {
+        console.warn('Could not persist theme preference', e);
+      }
+    }
+
+    window.dispatchEvent(new CustomEvent('qalify-theme-change', { detail: { theme: normalized } }));
+  }
+
+  updateThemeToggleUI(getActiveTheme());
+
+  if (themeToggleBtn) {
+    themeToggleBtn.addEventListener('click', () => {
+      const nextTheme = getActiveTheme() === 'light' ? 'dark' : 'light';
+      applyTheme(nextTheme, { persist: true, animate: true });
+    });
+  }
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === THEME_STORAGE_KEY) {
+      applyTheme(e.newValue === 'light' ? 'light' : 'dark', { persist: false, animate: true });
+    }
+  });
 
   // Blog Elements
   const articlesFeedElement = document.getElementById('articlesFeed');

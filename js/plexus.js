@@ -32,9 +32,27 @@
       active: false
     };
 
-    // Color definitions matching the site design system
-    const colorIndigo = { r: 99, g: 102, b: 241 }; // #6366f1
-    const colorCyan = { r: 6, g: 182, b: 212 };   // #06b6d4
+    // Theme-aware color palettes matching the site design system
+    let isLightTheme = document.documentElement.getAttribute('data-theme') === 'light';
+    let colorIndigo = { r: 99, g: 102, b: 241 }; // #6366f1
+    let colorCyan = { r: 6, g: 182, b: 212 };   // #06b6d4
+
+    function syncThemePalette() {
+      isLightTheme = document.documentElement.getAttribute('data-theme') === 'light';
+      if (isLightTheme) {
+        colorIndigo = { r: 79, g: 70, b: 229 };  // #4f46e5
+        colorCyan = { r: 8, g: 145, b: 178 };    // #0891b2
+      } else {
+        colorIndigo = { r: 99, g: 102, b: 241 }; // #6366f1
+        colorCyan = { r: 6, g: 182, b: 212 };    // #06b6d4
+      }
+      for (let i = 0; i < particles.length; i++) {
+        particles[i].color = particles[i].isCyan ? colorCyan : colorIndigo;
+      }
+    }
+
+    syncThemePalette();
+    window.addEventListener('qalify-theme-change', syncThemePalette);
 
     function resize() {
       const rect = header.getBoundingClientRect();
@@ -68,6 +86,7 @@
           vx: (Math.random() - 0.5) * 0.35,
           vy: (Math.random() - 0.5) * 0.35,
           radius: Math.random() * 1.2 + 1.1, // 1.1px to 2.3px radius
+          isCyan,
           color: isCyan ? colorCyan : colorIndigo,
           baseAlpha: Math.random() * 0.25 + 0.175 // Brighter alpha: 0.175 to 0.425 (+15%)
         });
@@ -118,8 +137,9 @@
 
           if (distSq < maxDistSq) {
             const dist = Math.sqrt(distSq);
-            // Alpha fades out with distance (max line opacity ~ 0.185, +15% brighter)
-            const lineAlpha = (1 - dist / maxDist) * 0.185;
+            // Alpha fades out with distance (slightly stronger in light mode for crisp visibility)
+            const maxLineAlpha = isLightTheme ? 0.22 : 0.185;
+            const lineAlpha = (1 - dist / maxDist) * maxLineAlpha;
 
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
