@@ -1,0 +1,10 @@
+{
+  "id": 13,
+  "slug": "dragonfly-testing-guide",
+  "title": "DragonflyDB: работа и тестирование",
+  "image": "assets/images/dragonfly-testing-cover.svg",
+  "category": "Базы данных & Кэш",
+  "date": "26 декабря 2026",
+  "readTime": "18 мин",
+  "excerpt": "Практическое руководство по DragonflyDB для QA и разработчиков: архитектура и хранение данных, преимущества перед Redis, быстрый запуск на Windows через WSL 2 (без Docker), работа на Python (redis-py) и готовые автотесты на PyTest."
+}

@@ -1,0 +1,445 @@
+<div class="article-lead">
+  <strong>DragonflyDB</strong> — это современное высокопроизводительное in-memory хранилище данных, полностью совместимое по протоколу с <strong>Redis</strong> и <strong>Memcached</strong>. Оно создано как <em>drop-in</em> замена Redis: вы подключаете те же клиентские библиотеки (например, <code>redis-py</code>), но получаете многопоточную архитектуру, эффективную работу с памятью и миллионы операций в секунду на одном сервере. В этом практическом руководстве мы разберём, как хранятся данные в Dragonfly, чем он выигрывает у классического Redis, как быстро запустить его на <strong>Windows через WSL 2 без Docker</strong>, как сохранять и читать данные на <strong>Python</strong> и как покрыть всё это надёжными автотестами на <strong>PyTest</strong>.
+</div>
+
+<!-- Оглавление -->
+<div class="toc-container">
+  <div class="toc-title">📑 Оглавление статьи</div>
+  <div class="toc-grid">
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 1. Основы и архитектура</span>
+      <ul class="toc-list">
+        <li><a href="#what-is-dragonfly">1. Что такое DragonflyDB и зачем он нужен</a></li>
+        <li><a href="#how-data-stored">2. Как хранятся данные: никаких SQL-таблиц</a></li>
+        <li><a href="#dragonfly-vs-redis">3. Преимущества Dragonfly перед классическим Redis</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 2. Запуск на Windows</span>
+      <ul class="toc-list">
+        <li><a href="#windows-wsl2">4. Запуск через WSL 2 (без Docker)</a></li>
+        <li><a href="#windows-alternatives">5. Альтернативы: Docker и Dragonfly Cloud</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 3. Практика на Python</span>
+      <ul class="toc-list">
+        <li><a href="#python-setup">6. Подключение через redis-py</a></li>
+        <li><a href="#python-examples">7. Работа со структурами данных и Pipeline</a></li>
+      </ul>
+    </div>
+
+    <div class="toc-section-block">
+      <span class="toc-section-label">Часть 4. Тестирование и PyTest</span>
+      <ul class="toc-list">
+        <li><a href="#what-to-test">8. Что именно тестировать в системах с Dragonfly</a></li>
+        <li><a href="#pytest-suite">9. Готовые автотесты на Python + PyTest</a></li>
+        <li><a href="#cheatsheet-checklist">10. Шпаргалка команд и чек-лист QA</a></li>
+      </ul>
+    </div>
+
+  </div>
+</div>
+
+<!-- ЧАСТЬ 1 -->
+<div class="article-section">
+  <h2 id="what-is-dragonfly">1. Что такое DragonflyDB и зачем он нужен</h2>
+  <p><strong>DragonflyDB</strong> — это быстрое хранилище данных в оперативной памяти (RAM), написанное на C++. Оно говорит на том же сетевом протоколе <strong>RESP</strong> (Redis Serialization Protocol), что и Redis, а также поддерживает протокол Memcached.</p>
+  <p>На практике это значит, что для приложения и автотестов Dragonfly выглядит как обычный Redis на порту <code>6379</code>: не нужно переписывать клиентский код или менять драйвер. Чаще всего его используют для:</p>
+  <ul>
+    <li><strong>Кэширования ответов API и тяжёлых SQL-запросов</strong> — чтобы разгрузить основную БД (PostgreSQL / MySQL) и ускорить ответы до субмиллисекунд.</li>
+    <li><strong>Хранения сессий пользователей и токенов</strong> — с автоматическим удалением по истечении времени жизни (<code>TTL</code>).</li>
+    <li><strong>Rate Limiting (ограничение частоты запросов)</strong> — атомарные счётчики на IP или пользователя.</li>
+    <li><strong>Лёгких очередей, стримов и таблиц лидеров</strong> — быстрые операции в памяти без накладных расходов реляционной БД.</li>
+    <li><strong>Распределённых блокировок (locks)</strong> — защита от двойной обработки платежей и задач в микросервисах.</li>
+  </ul>
+
+  <h3 id="how-data-stored">2. Как хранятся данные: никаких SQL-таблиц</h3>
+  <p>Если вы привыкли к PostgreSQL или MySQL, главное отличие простое: в Dragonfly <strong>нет SQL-таблиц со строками, колонками и <code>JOIN</code></strong>. Вся база — это гигантский быстрый словарь в оперативной памяти: <strong>ключ → значение (типизированная структура данных)</strong>. А логическое «разделение на сущности» делают с помощью префиксов в имени ключа, например <code>user:1042</code>, <code>session:abc123</code>, <code>cart:1042</code>.</p>
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 20px 0;">
+    <div style="background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.3); padding: 16px; border-radius: 12px;">
+      <h4 style="color: #818cf8; margin-top: 0;">📝 String (Строка)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted); margin-bottom: 0;">Самый базовый тип: текст, числовой счётчик или сериализованный JSON. Пример: <code>cache:product:55 → '{"price": 1990}'</code>.</p>
+    </div>
+    <div style="background: rgba(6, 182, 212, 0.08); border: 1px solid rgba(6, 182, 212, 0.3); padding: 16px; border-radius: 12px;">
+      <h4 style="color: #22d3ee; margin-top: 0;">🗂️ Hash (Хэш / Словарь)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted); margin-bottom: 0;">Ближайший аналог «строки таблицы»: набор пар <em>поле → значение</em> внутри одного ключа. Пример: <code>user:42 → {name: "Анна", role: "admin"}</code>.</p>
+    </div>
+    <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); padding: 16px; border-radius: 12px;">
+      <h4 style="color: #34d399; margin-top: 0;">📋 List / Set (Список / Множество)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted); margin-bottom: 0;"><code>List</code> подходит для очередей и последних действий, а <code>Set</code> — для уникальных тегов, прав или онлайн-пользователей.</p>
+    </div>
+    <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); padding: 16px; border-radius: 12px;">
+      <h4 style="color: #fbbf24; margin-top: 0;">🏆 Sorted Set (ZSET)</h4>
+      <p style="font-size: 13.5px; color: var(--text-muted); margin-bottom: 0;">Уникальные элементы с числовым весом (score). Идеален для рейтингов, топов товаров и скользящего окна Rate Limiter.</p>
+    </div>
+  </div>
+
+  <p>Кроме того, на каждый ключ можно повесить <strong>TTL (Time To Live)</strong> — время жизни в секундах. По истечении таймера Dragonfly автоматически удаляет ключ. Для сохранности при перезапуске поддерживаются снапшоты на диск (в том числе совместимые с RDB).</p>
+
+  <h3 id="dragonfly-vs-redis">3. Преимущества Dragonfly перед классическим Redis</h3>
+  <p>Классический Redis создавался в эпоху одноядерных серверов и обрабатывает команды в <strong>одном основном потоке</strong>. Dragonfly изначально спроектирован под современные многоядерные машины с архитектурой <strong>shared-nothing</strong> (данные шардируются между потоками, и каждый поток работает со своим участком памяти без тяжёлых блокировок) и асинхронным I/O на базе Linux <code>io_uring</code>.</p>
+
+  <pre><code class="language-mermaid">flowchart TB
+    subgraph R["Классический Redis (1 основной поток)"]
+      direction LR
+      RC["Запросы клиентов"] --&gt; RS["Один цикл обработки&lt;br/&gt;(1 ядро CPU)"] --&gt; RM["Память (общая хэш-таблица)"]
+    end
+
+    subgraph D["DragonflyDB (shared-nothing, все ядра CPU)"]
+      direction LR
+      DC["Запросы клиентов"] --&gt; DT1["Поток 1 + Шард памяти 1"]
+      DC --&gt; DT2["Поток 2 + Шард памяти 2"]
+      DC --&gt; DT3["Поток N + Шард памяти N"]
+    end
+
+    classDef redis fill:#3f1219,stroke:#f43f5e,stroke-width:1.5px,color:#ffe4e6;
+    classDef df fill:#064e3b,stroke:#10b981,stroke-width:1.5px,color:#ecfdf5;
+    classDef n fill:#0f172a,stroke:#06b6d4,stroke-width:1.5px,color:#f8fafc;
+    class RS,RM redis;
+    class DT1,DT2,DT3 df;
+    class RC,DC n;
+  </code></pre>
+
+  <div style="overflow-x: auto; margin: 20px 0;">
+    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
+      <thead>
+        <tr style="background: rgba(255, 255, 255, 0.05); border-bottom: 2px solid var(--border-color);">
+          <th style="padding: 12px; font-weight: 600;">Характеристика</th>
+          <th style="padding: 12px; font-weight: 600;">Классический Redis</th>
+          <th style="padding: 12px; font-weight: 600;">DragonflyDB</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Многопоточность</strong></td>
+          <td style="padding: 12px;">1 основной поток обработки команд (для масштабирования нужен Redis Cluster)</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Shared-nothing: использует все ядра CPU на одном инстансе</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Эффективность памяти</strong></td>
+          <td style="padding: 12px;">Классическая хэш-таблица, заметные накладные расходы</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Dash Table — обычно на 30–50% экономнее по RAM</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Снапшоты (Save)</strong></td>
+          <td style="padding: 12px;"><code>fork()</code> — при активной записи память может удвоиться</td>
+          <td style="padding: 12px;"><code style="color: #10b981;">Forkless-снапшоты без всплеска потребления RAM</code></td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 12px;"><strong>Совместимость</strong></td>
+          <td style="padding: 12px;">Эталон RESP</td>
+          <td style="padding: 12px;"><code style="color: #6366f1;">Drop-in замена для Redis и Memcached (redis-py, redis-cli)</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ЧАСТЬ 2 -->
+<div class="article-section">
+  <h2 id="windows-wsl2">4. Как запустить Dragonfly на Windows через WSL 2 (без Docker)</h2>
+  <p>Нативного <code>.exe</code>-инсталлятора под Windows у Dragonfly нет — движок использует механизмы ядра Linux (<code>Linux Kernel 4.19+</code>, <code>io_uring</code> / <code>epoll</code>). Но запустить его <strong>без Docker</strong> можно буквально за пару минут через <strong>WSL 2</strong> (Ubuntu внутри Windows):</p>
+
+  <ol>
+    <li><strong>Установите WSL 2 (если ещё не стоит):</strong> откройте PowerShell от имени администратора, выполните команду и перезагрузите ПК:
+<pre><code class="language-powershell">wsl --install</code></pre>
+    </li>
+    <li><strong>Откройте терминал Ubuntu (WSL)</strong>, скачайте официальный бинарник Dragonfly и сделайте его исполняемым:
+<pre><code class="language-bash">curl -L https://github.com/dragonflydb/dragonfly/releases/latest/download/dragonfly-x86_64-glibc -o dragonfly
+chmod +x dragonfly</code></pre>
+    </li>
+    <li><strong>Запустите сервер:</strong>
+<pre><code class="language-bash">./dragonfly --logtostderr --port 6379</code></pre>
+    </li>
+  </ol>
+
+  <p>Готово! Dragonfly автоматически пробрасывается на ваш Windows-хост и доступен по адресу <strong><code>localhost:6379</code></strong>. Чтобы убедиться, что всё работает, можно открыть в браузере <a href="http://localhost:6379" target="_blank" rel="noopener noreferrer">http://localhost:6379</a> — откроется встроенная страница статуса Dragonfly (метрики и информация о сервере).</p>
+
+  <div style="background: rgba(16, 185, 129, 0.08); border-left: 4px solid #10b981; padding: 14px 18px; border-radius: 8px; margin: 18px 0;">
+    <strong>💡 Совет:</strong> Если при запуске не хватает прав на блокировку памяти или хотите запустить в фоне, можно добавить <code>--cache_mode=true</code> (автовытеснение старых ключей при нехватке RAM) и задать лимит памяти через <code>--maxmemory=512mb</code>. Останавливается процесс обычным <code>Ctrl+C</code>.
+  </div>
+
+  <h3 id="windows-alternatives">5. Альтернативы: Docker и Dragonfly Cloud</h3>
+  <ul>
+    <li><strong>Через Docker (рекомендуется для командных стендов и CI/CD):</strong> если у вас уже установлен Docker Desktop (он также работает поверх WSL 2), запуск укладывается в одну команду:
+<pre><code class="language-bash">docker run --rm -p 6379:6379 --ulimit memlock=-1 docker.dragonflydb.io/dragonflydb/dragonfly</code></pre>
+    </li>
+    <li><strong>Dragonfly Cloud (триал в браузере, 0 установок):</strong> на <a href="https://www.dragonflydb.cloud/" target="_blank" rel="noopener noreferrer">dragonflydb.cloud</a> новым пользователям дают стартовые триал-кредиты без привязки карты — удобно, чтобы просто протестировать подключение и команды, ничего не ставя на ПК.</li>
+  </ul>
+</div>
+
+<!-- ЧАСТЬ 3 -->
+<div class="article-section">
+  <h2 id="python-setup">6. Подключение к Dragonfly на Python (<code>redis-py</code>)</h2>
+  <p>Поскольку Dragonfly полностью совместим с протоколом Redis, мы используем стандартный и самый популярный клиент <code>redis</code>:</p>
+
+  <pre><code class="language-bash">pip install redis pytest</code></pre>
+
+  <pre><code class="language-python">import redis
+
+# decode_responses=True автоматически декодирует байты в обычные строки str
+client = redis.Redis(
+    host="localhost",
+    port=6379,
+    db=0,
+    decode_responses=True,
+    socket_connect_timeout=3,
+)
+
+# Проверяем, что Dragonfly отвечает
+assert client.ping() is True
+print("Успешно подключились к Dragonfly!")
+print("Версия сервера:", client.info("server").get("dragonfly_version"))
+</code></pre>
+
+  <h3 id="python-examples">7. Практические примеры: String, JSON + TTL, Hash, Sorted Set и Pipeline</h3>
+  <p>Ниже — базовые сценарии, с которыми чаще всего сталкиваются разработчики и QA при работе с кэшем:</p>
+
+  <pre><code class="language-python">import json
+import redis
+
+r = redis.Redis(host="localhost", port=6379, db=0, decode_responses=True)
+
+# 1. String + JSON + TTL (например, кэшируем ответ API на 60 секунд)
+profile = {"user_id": 1042, "name": "Анна", "plan": "pro"}
+r.setex("cache:user:1042", 60, json.dumps(profile, ensure_ascii=False))
+
+cached_raw = r.get("cache:user:1042")
+print("Из кэша:", json.loads(cached_raw), "| TTL:", r.ttl("cache:user:1042"), "сек")
+
+# 2. Hash — удобный аналог «строки таблицы» (можно обновлять одно поле, не трогая остальные)
+r.hset(
+    "product:501",
+    mapping={
+        "title": "Механическая клавиатура",
+        "price": "8990",
+        "stock": "12",
+    },
+)
+r.hincrby("product:501", "stock", -1)  # атомарно уменьшили остаток на 1
+print("Товар:", r.hgetall("product:501"))
+
+# 3. Sorted Set (ZSET) — рейтинг игроков / топ товаров
+r.zadd("leaderboard:season1", {"alice": 1200, "bob": 950, "igor": 1480})
+r.zincrby("leaderboard:season1", 400, "bob")  # Боб набрал +400 очков
+top_3 = r.zrevrange("leaderboard:season1", 0, 2, withscores=True)
+print("Топ-3:", top_3)
+
+# 4. Pipeline — отправляем пачку команд за 1 сетевой round-trip (значительно быстрее)
+with r.pipeline() as pipe:
+    for i in range(1, 6):
+        pipe.set(f"item:{i}", f"value-{i}", ex=120)
+    results = pipe.execute()
+print("Результаты Pipeline:", results)
+</code></pre>
+</div>
+
+<!-- ЧАСТЬ 4 -->
+<div class="article-section">
+  <h2 id="what-to-test">8. Что именно тестировать в системах с Dragonfly</h2>
+  <p>Сама по себе база хранит байты отлично — баги почти всегда возникают на стыке <strong>вашего приложения и кэша</strong>. Вот ключевые зоны риска, которые обязательно стоит покрывать автотестами:</p>
+  <ul>
+    <li><strong>Целостность и формат данных:</strong> не ломается ли кириллица/UTF-8, не путаются ли типы (<code>int</code> vs <code>str</code> при чтении из <code>Hash</code>), нет ли коллизий ключей (отсутствует префикс окружения или <code>tenant_id</code>).</li>
+    <li><strong>TTL и истечение срока жизни:</strong> выставляется ли TTL вообще (забытый TTL = утечка памяти!), удаляется ли ключ после истечения времени.</li>
+    <li><strong>Инвалидация кэша (Cache-Aside):</strong> после обновления или удаления записи в основной БД старый ключ в Dragonfly обязан быть сброшен или перезаписан, иначе пользователь увидит устаревшую цену.</li>
+    <li><strong>Атомарность и гонки (Race Conditions):</strong> параллельные списания/счётчики должны использовать атомарные команды (<code>INCR</code>, <code>HINCRBY</code>, <code>SET ... NX EX</code>), а не небезопасную связку <code>GET → +1 → SET</code>.</li>
+    <li><strong>Отказоустойчивость (Graceful Degradation):</strong> что делает API, если Dragonfly временно недоступен? Идеально — логирует предупреждение и идёт в основную БД, а не отдаёт 500 всем пользователям.</li>
+  </ul>
+
+  <h3 id="pytest-suite">9. Готовые автотесты на Python + PyTest</h3>
+  <p>Для автотестов важно не затереть рабочие данные. Используем отдельную логическую БД (<code>db=15</code>) и фикстуру в <code>conftest.py</code>, которая очищает только её до и после каждого теста.</p>
+
+  <pre><code class="language-python"># tests/conftest.py
+import pytest
+import redis
+
+
+@pytest.fixture(scope="session")
+def df_client():
+    """Подключение к тестовому Dragonfly (локально в WSL 2 или Docker)."""
+    client = redis.Redis(
+        host="localhost",
+        port=6379,
+        db=15,  # отдельная БД для тестов
+        decode_responses=True,
+        socket_connect_timeout=3,
+    )
+    if not client.ping():
+        pytest.fail("DragonflyDB недоступен на localhost:6379")
+    yield client
+    client.flushdb()
+    client.close()
+
+
+@pytest.fixture(autouse=True)
+def clean_db(df_client):
+    """Полная изоляция каждого теста."""
+    df_client.flushdb()
+    yield
+    df_client.flushdb()
+</code></pre>
+
+  <pre><code class="language-python"># tests/test_dragonfly.py
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+import redis
+
+
+def test_hash_crud_and_atomic_decrement(df_client):
+    """Тест 1: запись Hash, обновление поля и атомарное уменьшение остатка."""
+    key = "test:product:100"
+    df_client.hset(key, mapping={"title": "Наушники", "price": "4500", "stock": "5"})
+
+    # Уменьшаем остаток дважды
+    new_stock_1 = df_client.hincrby(key, "stock", -2)
+    new_stock_2 = df_client.hincrby(key, "stock", -1)
+
+    assert new_stock_1 == 3
+    assert new_stock_2 == 2
+    assert df_client.hgetall(key) == {
+        "title": "Наушники",
+        "price": "4500",
+        "stock": "2",
+    }
+
+
+def test_key_expires_by_ttl(df_client):
+    """Тест 2: проверка TTL и автоматического удаления просроченного ключа."""
+    key = "test:session:xyz"
+    df_client.setex(key, 1, "active")
+
+    # Сразу после записи ключ существует, TTL задан
+    assert df_client.get(key) == "active"
+    assert 0 &lt; df_client.ttl(key) &lt;= 1
+
+    # Ждём истечения TTL
+    time.sleep(1.2)
+    assert df_client.get(key) is None
+    assert df_client.exists(key) == 0
+
+
+def test_concurrent_increment_is_atomic(df_client):
+    """Тест 3: 10 потоков делают по 100 инкрементов — потерь быть не должно."""
+    key = "test:rate_limit:user_7"
+
+    def worker(_):
+        local_client = redis.Redis(
+            host="localhost", port=6379, db=15, decode_responses=True
+        )
+        for _ in range(100):
+            local_client.incr(key)
+        local_client.close()
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        list(pool.map(worker, range(10)))
+
+    assert int(df_client.get(key)) == 1000
+
+
+def test_cache_aside_and_invalidation(df_client):
+    """Тест 4: сценарий Cache-Aside (miss → fill → hit → update DB → invalidate)."""
+    fake_db = {"42": {"id": 42, "price": 1000}}
+    cache_key = "test:cache:item:42"
+
+    def get_item(item_id: str) -&gt; dict:
+        cached = df_client.get(cache_key)
+        if cached is not None:
+            return json.loads(cached)
+        # Cache miss: читаем из БД и кладём в Dragonfly
+        item = fake_db[item_id]
+        df_client.setex(cache_key, 60, json.dumps(item))
+        return item
+
+    def update_price(item_id: str, new_price: int) -&gt; None:
+        fake_db[item_id]["price"] = new_price
+        df_client.delete(cache_key)  # обязательная инвалидация кэша!
+
+    # 1. Первый запрос заполняет кэш
+    assert df_client.exists(cache_key) == 0
+    assert get_item("42")["price"] == 1000
+    assert df_client.exists(cache_key) == 1
+
+    # 2. Обновляем цену в БД — кэш должен сброситься, а следующий запрос вернуть 1500
+    update_price("42", 1500)
+    assert df_client.exists(cache_key) == 0
+    assert get_item("42")["price"] == 1500
+
+
+@pytest.mark.parametrize("payload", [
+    {"name": "Иван", "city": "Москва"},
+    {"name": "Ольга", "city": "Санкт-Петербург", "note": "код 123; кв. 5"},
+])
+def test_utf8_json_roundtrip(df_client, payload):
+    """Тест 5: кириллица и спецсимволы не искажаются при записи и чтении."""
+    key = "test:utf8"
+    df_client.set(key, json.dumps(payload, ensure_ascii=False), ex=30)
+    assert json.loads(df_client.get(key)) == payload
+</code></pre>
+
+  <p>Запускаем тесты одной командой:</p>
+  <pre><code class="language-bash">pytest tests/test_dragonfly.py -v</code></pre>
+
+  <div style="background: rgba(99, 102, 241, 0.08); border-left: 4px solid var(--accent-primary); padding: 14px 18px; border-radius: 8px; margin: 18px 0;">
+    <strong>💡 Про CI/CD:</strong> В GitHub Actions / GitLab CI для этого же набора тестов достаточно поднять контейнер <code>docker.dragonflydb.io/dragonflydb/dragonfly</code> как <code>services</code> (или через <code>testcontainers</code>) и поменять <code>host</code> через переменную окружения <code>DRAGONFLY_HOST</code>. Код самих тестов менять не придётся!
+  </div>
+
+  <h3 id="cheatsheet-checklist">10. Шпаргалка команд и чек-лист QA</h3>
+  <div style="overflow-x: auto; margin: 16px 0;">
+    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
+      <thead>
+        <tr style="background: rgba(255, 255, 255, 0.05); border-bottom: 2px solid var(--border-color);">
+          <th style="padding: 10px 12px;">Команда</th>
+          <th style="padding: 10px 12px;">Что делает</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 10px 12px;"><code>PING</code></td>
+          <td style="padding: 10px 12px;">Проверка доступности сервера (отвечает <code>PONG</code>)</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 10px 12px;"><code>SET key val EX 60</code> / <code>GET key</code></td>
+          <td style="padding: 10px 12px;">Запись строки с TTL 60 сек и чтение значения</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 10px 12px;"><code>HSET</code> / <code>HGETALL</code> / <code>HINCRBY</code></td>
+          <td style="padding: 10px 12px;">Работа с хэш-объектом и атомарным счётчиком поля</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 10px 12px;"><code>TTL key</code> / <code>DEL key</code></td>
+          <td style="padding: 10px 12px;">Остаток времени жизни ключа (<code>-1</code> = без TTL, <code>-2</code> = нет ключа) и удаление</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 10px 12px;"><code>SCAN 0 MATCH test:*</code></td>
+          <td style="padding: 10px 12px;">Безопасный поиск ключей (в проде не используйте тяжёлый <code>KEYS *</code>!)</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--border-color);">
+          <td style="padding: 10px 12px;"><code>INFO memory</code> / <code>INFO server</code></td>
+          <td style="padding: 10px 12px;">Диагностика памяти, версии и статистики Dragonfly</td>
+        </tr>
+        <tr>
+          <td style="padding: 10px 12px;"><code>FLUSHDB</code></td>
+          <td style="padding: 10px 12px;">Очистка текущей логической БД (только для тестовых стендов!)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p><strong>Короткий чек-лист перед релизом фичи с DragonflyDB:</strong></p>
+  <ul>
+    <li>✅ У всех временных ключей и кэшей явно выставлен <code>TTL</code> (нет «вечных» ключей, которые съедят RAM).</li>
+    <li>✅ Ключи имеют единый нейминг с префиксами (<code>service:env:entity:id</code>), нет коллизий.</li>
+    <li>✅ При обновлении или удалении данных в основной БД кэш гарантированно инвалидируется.</li>
+    <li>✅ Счётчики и блокировки реализованы атомарно (<code>INCR</code>, <code>SET NX EX</code>), а не через <code>GET + SET</code>.</li>
+    <li>✅ При падении или таймауте Dragonfly приложение корректно деградирует (fallback в БД), а не ложится с 500.</li>
+    <li>✅ Настроены автотесты на <code>PyTest</code> с изолированной тестовой БД и очисткой состояния.</li>
+  </ul>
+</div>
