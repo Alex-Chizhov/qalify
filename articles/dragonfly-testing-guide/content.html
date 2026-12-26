@@ -60,6 +60,8 @@
   <h3 id="how-data-stored">2. Как хранятся данные: никаких SQL-таблиц</h3>
   <p>Если вы привыкли к PostgreSQL или MySQL, главное отличие простое: в Dragonfly <strong>нет SQL-таблиц со строками, колонками и <code>JOIN</code></strong>. Вся база — это гигантский быстрый словарь в оперативной памяти: <strong>ключ → значение (типизированная структура данных)</strong>. А логическое «разделение на сущности» делают с помощью префиксов в имени ключа, например <code>user:1042</code>, <code>session:abc123</code>, <code>cart:1042</code>.</p>
 
+  <p style="margin: 20px 0;"><img src="articles/dragonfly-testing-guide/assets/dragonfly_data_structures.jpg" alt="Как хранятся данные в DragonflyDB: String, Hash, List/Set, Sorted Set" style="width: 100%; border-radius: 12px; border: 1px solid var(--border-color);" loading="lazy"></p>
+
   <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 20px 0;">
     <div style="background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.3); padding: 16px; border-radius: 12px;">
       <h4 style="color: #818cf8; margin-top: 0;">📝 String (Строка)</h4>
@@ -84,26 +86,7 @@
   <h3 id="dragonfly-vs-redis">3. Преимущества Dragonfly перед классическим Redis</h3>
   <p>Классический Redis создавался в эпоху одноядерных серверов и обрабатывает команды в <strong>одном основном потоке</strong>. Dragonfly изначально спроектирован под современные многоядерные машины с архитектурой <strong>shared-nothing</strong> (данные шардируются между потоками, и каждый поток работает со своим участком памяти без тяжёлых блокировок) и асинхронным I/O на базе Linux <code>io_uring</code>.</p>
 
-  <pre><code class="language-mermaid">flowchart TB
-    subgraph R["Классический Redis (1 основной поток)"]
-      direction LR
-      RC["Запросы клиентов"] --&gt; RS["Один цикл обработки&lt;br/&gt;(1 ядро CPU)"] --&gt; RM["Память (общая хэш-таблица)"]
-    end
-
-    subgraph D["DragonflyDB (shared-nothing, все ядра CPU)"]
-      direction LR
-      DC["Запросы клиентов"] --&gt; DT1["Поток 1 + Шард памяти 1"]
-      DC --&gt; DT2["Поток 2 + Шард памяти 2"]
-      DC --&gt; DT3["Поток N + Шард памяти N"]
-    end
-
-    classDef redis fill:#3f1219,stroke:#f43f5e,stroke-width:1.5px,color:#ffe4e6;
-    classDef df fill:#064e3b,stroke:#10b981,stroke-width:1.5px,color:#ecfdf5;
-    classDef n fill:#0f172a,stroke:#06b6d4,stroke-width:1.5px,color:#f8fafc;
-    class RS,RM redis;
-    class DT1,DT2,DT3 df;
-    class RC,DC n;
-  </code></pre>
+  <p style="margin: 20px 0;"><img src="articles/dragonfly-testing-guide/assets/redis_vs_dragonflydb.jpg" alt="Сравнение архитектуры: классический Redis против многопоточного DragonflyDB" style="width: 100%; border-radius: 12px; border: 1px solid var(--border-color);" loading="lazy"></p>
 
   <div style="overflow-x: auto; margin: 20px 0;">
     <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
@@ -250,6 +233,8 @@ print("Результаты Pipeline:", results)
     <li><strong>Атомарность и гонки (Race Conditions):</strong> параллельные списания/счётчики должны использовать атомарные команды (<code>INCR</code>, <code>HINCRBY</code>, <code>SET ... NX EX</code>), а не небезопасную связку <code>GET → +1 → SET</code>.</li>
     <li><strong>Отказоустойчивость (Graceful Degradation):</strong> что делает API, если Dragonfly временно недоступен? Идеально — логирует предупреждение и идёт в основную БД, а не отдаёт 500 всем пользователям.</li>
   </ul>
+
+  <p style="margin: 20px 0;"><img src="articles/dragonfly-testing-guide/assets/cache_aside_invalidation.jpg" alt="Паттерн Cache-Aside и инвалидация кэша с DragonflyDB и PostgreSQL" style="width: 100%; border-radius: 12px; border: 1px solid var(--border-color);" loading="lazy"></p>
 
   <h3 id="pytest-suite">9. Готовые автотесты на Python + PyTest</h3>
   <p>Для автотестов важно не затереть рабочие данные. Используем отдельную логическую БД (<code>db=15</code>) и фикстуру в <code>conftest.py</code>, которая очищает только её до и после каждого теста.</p>
